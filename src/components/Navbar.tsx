@@ -1,24 +1,25 @@
 import React from "react";
-import Image from "next/image";
 import { Code2, ExternalLink } from "lucide-react";
 
 export function Navbar() {
   return (
     <header className="sticky top-0 z-50 w-full border-b border-white/10 bg-[#06070b]/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
-        {/* Brand Logo using Portfolio Logo */}
+        {/* Brand Logo using Pre-Optimized Static Portfolio Logo */}
         <a
           href="#top"
           aria-label="Toolix by Tonmoy Sarker — Home"
-          className="group flex items-center gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 rounded-xl"
+          className="group flex items-center gap-3 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
         >
           <div className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-amber-500/35 bg-[#090b12] p-1.5 shadow-md transition-transform duration-200 group-hover:scale-105">
-            <Image
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
               src="/logo.png"
               alt="Toolix Logo"
               width={28}
               height={28}
-              priority
+              decoding="async"
+              fetchPriority="high"
               className="h-7 w-7 object-contain"
             />
           </div>
