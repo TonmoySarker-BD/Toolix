@@ -7,6 +7,7 @@
 - **Role**: Full Stack & MERN Stack Web Developer (React, Next.js, TypeScript, Node.js, Express.js, MongoDB, Tailwind CSS)
 - **Developer Portfolio**: https://tonmoysarker.com/
 - **Application Live URL**: https://tool.tonmoy.app/
+- **GitHub Profile**: https://github.com/TonmoySarker-BD
 
 ## Core Capabilities
 - **Universal Platform Detection**: Automatically recognizes links from YouTube (Videos & Shorts), Facebook (Watch, Reels, Public Videos), Instagram (Reels, Posts, IGTV), TikTok (Watermark-free HD), X/Twitter, SoundCloud, Vimeo, Reddit, Twitch, Pinterest, Dailymotion, LinkedIn, Bilibili, and 1,000+ sites.

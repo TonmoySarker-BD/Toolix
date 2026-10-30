@@ -2,7 +2,6 @@
 
 import React from "react";
 import {
-  Download,
   History,
   Cpu,
   CheckCircle2,
@@ -30,15 +29,18 @@ export function Navbar({
   return (
     <header className="sticky top-0 z-50 w-full border-b border-white/[0.08] bg-[#06070b]/80 backdrop-blur-2xl">
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
-        {/* Brand Logo */}
+        {/* Brand Logo using Portfolio Logo */}
         <a
           href="#top"
           className="group flex items-center gap-3 focus:outline-none"
         >
-          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 via-indigo-600 to-cyan-500 p-[1px] shadow-lg shadow-violet-600/25 transition-transform duration-300 group-hover:scale-105">
-            <div className="flex h-full w-full items-center justify-center rounded-[11px] bg-[#090b12]/90">
-              <Download className="h-5 w-5 text-cyan-400 transition-transform duration-300 group-hover:translate-y-0.5" />
-            </div>
+          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-amber-500/30 bg-[#090b12]/90 p-1.5 shadow-lg shadow-amber-500/10 transition-transform duration-300 group-hover:scale-105">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo.png"
+              alt="Toolix by Tonmoy Sarker Logo"
+              className="h-full w-full object-contain"
+            />
           </div>
           <div className="flex flex-col">
             <div className="flex items-center gap-2">

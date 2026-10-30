@@ -2,10 +2,10 @@
 
 import React from "react";
 import {
-  Download,
   Code2,
   Globe,
   ExternalLink,
+  Terminal,
   CheckCircle2,
   ArrowUpRight,
 } from "lucide-react";
@@ -104,7 +104,7 @@ export function FeaturesAndFaq() {
                 </div>
               </div>
 
-              {/* Action Button Linking to tonmoysarker.com */}
+              {/* Action Buttons Linking to tonmoysarker.com & GitHub Profile */}
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <a
                   href="https://tonmoysarker.com/"
@@ -116,10 +116,21 @@ export function FeaturesAndFaq() {
                   <span>Visit Portfolio — tonmoysarker.com</span>
                   <ArrowUpRight className="h-4 w-4" />
                 </a>
+
+                <a
+                  href="https://github.com/TonmoySarker-BD"
+                  target="_blank"
+                  rel="me external"
+                  className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/[0.05] px-5 py-3.5 text-sm font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/[0.1] hover:text-white"
+                >
+                  <Terminal className="h-4 w-4 text-cyan-400" />
+                  <span>GitHub (@TonmoySarker-BD)</span>
+                  <ExternalLink className="h-3.5 w-3.5 opacity-75" />
+                </a>
               </div>
             </div>
 
-            {/* Right Column: Developer Image & Visual Card (5 cols) */}
+            {/* Right Column: Developer Portrait Image Card (5 cols) */}
             <div className="lg:col-span-5">
               <a
                 href="https://tonmoysarker.com/"
@@ -130,31 +141,33 @@ export function FeaturesAndFaq() {
                 <div className="relative aspect-[4/4.2] w-full overflow-hidden rounded-2xl bg-gradient-to-br from-violet-900/40 via-slate-900 to-cyan-900/40">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src="https://github.com/TonmoySarker-BD.png"
+                    src="/tonmoy-sarker.jpg"
                     alt="Tonmoy Sarker — Full Stack Web Developer (tonmoysarker.com)"
                     itemProp="image"
                     className="h-full w-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
-                    onError={(e) => {
-                      const target = e.currentTarget;
-                      if (
-                        !target.src.includes("tonmoysarker.com/Tonmoy-Sarker.jpg")
-                      ) {
-                        target.src = "https://tonmoysarker.com/Tonmoy-Sarker.jpg";
-                      }
-                    }}
                   />
 
                   {/* Subtle Gradient Overlay */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#060811] via-[#060811]/25 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#060811] via-[#060811]/20 to-transparent" />
+
+                  {/* Top Left Portfolio Logo Badge */}
+                  <div className="absolute top-3.5 left-3.5 flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-black/75 p-1.5 backdrop-blur-md">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/logo.png"
+                      alt="Tonmoy Sarker Logo"
+                      className="h-full w-full object-contain"
+                    />
+                  </div>
 
                   {/* Top Right Status Badge */}
-                  <div className="absolute top-3.5 right-3.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-black/70 px-3 py-1 text-[11px] font-semibold text-emerald-300 backdrop-blur-md">
+                  <div className="absolute top-3.5 right-3.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-black/75 px-3 py-1 text-[11px] font-semibold text-emerald-300 backdrop-blur-md">
                     <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                    Available for Projects
+                    Available
                   </div>
 
                   {/* Bottom Info Overlay Inside Image Card */}
-                  <div className="absolute inset-x-4 bottom-4 flex items-end justify-between gap-3 rounded-2xl border border-white/15 bg-black/75 p-4 backdrop-blur-xl">
+                  <div className="absolute inset-x-4 bottom-4 flex items-end justify-between gap-3 rounded-2xl border border-white/15 bg-black/80 p-4 backdrop-blur-xl">
                     <div>
                       <h3 className="text-lg font-extrabold text-white">
                         Tonmoy Sarker
@@ -186,8 +199,13 @@ export function FeaturesAndFaq() {
             {/* Brand & SEO Summary */}
             <div>
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-cyan-500 text-white">
-                  <Download className="h-4 w-4" />
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-500/30 bg-[#090b12] p-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/logo.png"
+                    alt="Toolix Logo"
+                    className="h-full w-full object-contain"
+                  />
                 </div>
                 <span className="text-lg font-bold text-white">Toolix</span>
                 <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-slate-400">
@@ -270,6 +288,16 @@ export function FeaturesAndFaq() {
                   className="inline-flex items-center gap-1 text-cyan-400 hover:underline"
                 >
                   <span>https://tonmoysarker.com/</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <span className="text-slate-600">•</span>
+                <a
+                  href="https://github.com/TonmoySarker-BD"
+                  target="_blank"
+                  rel="me external"
+                  className="inline-flex items-center gap-1 text-violet-400 hover:underline"
+                >
+                  <span>GitHub (@TonmoySarker-BD)</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
               </div>

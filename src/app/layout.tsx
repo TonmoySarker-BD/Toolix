@@ -53,6 +53,11 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "https://tool.tonmoy.app/",
   },
+  icons: {
+    icon: "/logo.png",
+    shortcut: "/logo.png",
+    apple: "/logo.png",
+  },
   openGraph: {
     type: "website",
     locale: "en_US",
@@ -105,6 +110,7 @@ export default function RootLayout({
       <head>
         <link rel="author" href="https://tonmoysarker.com/" />
         <link rel="me" href="https://tonmoysarker.com/" />
+        <link rel="me" href="https://github.com/TonmoySarker-BD" />
         <SeoJsonLd />
       </head>
       <body className="min-h-screen bg-[#06070b] text-slate-100 antialiased selection:bg-violet-500/30 selection:text-violet-200">
