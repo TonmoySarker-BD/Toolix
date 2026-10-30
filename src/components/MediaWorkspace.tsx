@@ -391,7 +391,7 @@ export function MediaWorkspace() {
       {/* Clean, Distraction-Free Hero & Downloader Section */}
       <section
         id="downloader"
-        className="relative mx-auto w-full max-w-5xl px-4 pt-14 pb-12 sm:px-6 lg:px-8 lg:pt-20"
+        className="relative mx-auto w-full max-w-5xl px-4 pt-14 pb-12 sm:px-6 lg:px-8 lg:pt-20  min-h-svh"
       >
         {/* Hero Headline */}
         <div className="mx-auto max-w-3xl text-center">
@@ -429,7 +429,7 @@ export function MediaWorkspace() {
             <span>All Platforms</span>
           </button>
 
-          {FEATURED_PLATFORM_IDS.slice(0, 7).map((pid) => {
+          {FEATURED_PLATFORM_IDS.slice(0, 4).map((pid) => {
             const p = PLATFORMS[pid];
             const isDetected = detectedPlatform.id === pid;
             return (
