@@ -14,10 +14,10 @@ export function SeoJsonLd() {
         description:
           "Tonmoy Sarker is a Full Stack and MERN Stack Web Developer specializing in Next.js, React, TypeScript, Node.js, Express.js, MongoDB, and Tailwind CSS.",
         url: "https://tonmoysarker.com/",
+        image: "https://github.com/TonmoySarker-BD.png",
         mainEntityOfPage: "https://tonmoysarker.com/",
         sameAs: [
           "https://tonmoysarker.com/",
-          "https://github.com/TonmoySarker-BD",
           "https://tool.tonmoy.app/",
         ],
         knowsAbout: [

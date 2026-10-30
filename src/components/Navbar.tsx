@@ -74,12 +74,6 @@ export function Navbar({
             Supported Sites
           </a>
           <a
-            href="#features"
-            className="transition-colors hover:text-white"
-          >
-            Capabilities
-          </a>
-          <a
             href="#developer"
             className="transition-colors hover:text-white"
           >

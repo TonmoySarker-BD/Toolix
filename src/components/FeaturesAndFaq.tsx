@@ -3,18 +3,9 @@
 import React from "react";
 import {
   Download,
-  Cpu,
-  Music,
-  Film,
-  Sparkles,
-  Lock,
-  Gauge,
   Code2,
   Globe,
   ExternalLink,
-  Layers,
-  Terminal,
-  Award,
   CheckCircle2,
   ArrowUpRight,
 } from "lucide-react";
@@ -33,95 +24,6 @@ const DEVELOPER_SKILLS = [
 export function FeaturesAndFaq() {
   return (
     <>
-      {/* Technical Capabilities Grid */}
-      <section
-        id="features"
-        aria-labelledby="capabilities-heading"
-        className="relative mx-auto w-full max-w-6xl scroll-mt-20 px-4 py-14 sm:px-6 lg:px-8"
-      >
-        <div className="mx-auto max-w-3xl text-center">
-          <span className="text-xs font-bold uppercase tracking-widest text-violet-400">
-            High-Performance Media Engine
-          </span>
-          <h2
-            id="capabilities-heading"
-            className="mt-2 text-3xl font-extrabold tracking-tight text-white sm:text-4xl"
-          >
-            Built for{" "}
-            <span className="bg-gradient-to-r from-violet-400 via-cyan-300 to-emerald-400 bg-clip-text text-transparent">
-              Uncompromised 4K & Studio Audio
-            </span>
-          </h2>
-          <p className="mt-3 text-sm text-slate-400 sm:text-base">
-            Engineered to extract adaptive UHD video streams and high-bitrate
-            audio tracks across 1,000+ global media networks.
-          </p>
-        </div>
-
-        <div className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {[
-            {
-              icon: Film,
-              title: "True 4K & 60fps Video Muxing",
-              desc: "Unlike basic downloaders capped at 360p or 720p, Toolix combines high-bitrate adaptive video streams with AAC audio for true 1080p, 2K, and 4K MP4 output.",
-              badge: "UHD Video",
-            },
-            {
-              icon: Music,
-              title: "Studio-Grade Audio Transcoding",
-              desc: "Convert music videos, podcasts, DJ sets, and Reels into 320kbps MP3, original M4A, uncompressed WAV, or high-efficiency Opus audio.",
-              badge: "Audio Engine",
-            },
-            {
-              icon: Cpu,
-              title: "Self-Managed yt-dlp Core",
-              desc: "Automatically manages the standalone yt-dlp binary and static FFmpeg pipeline for fast, reliable extraction across 1,000+ platforms.",
-              badge: "Universal Core",
-            },
-            {
-              icon: Gauge,
-              title: "Smart Vertical Video Detection",
-              desc: "Properly recognizes 9:16 vertical resolutions for Instagram Reels, YouTube Shorts, and TikTok videos so 1080×1920 clips download in Full HD.",
-              badge: "Reels & Shorts",
-            },
-            {
-              icon: Sparkles,
-              title: "CORS-Safe Media Previews",
-              desc: "Built-in image proxy renders restricted Instagram, Facebook, and TikTok thumbnails reliably alongside duration, view counts, and creator links.",
-              badge: "Rich Preview",
-            },
-            {
-              icon: Lock,
-              title: "Privacy-First Local History",
-              desc: "Your recent download history stays strictly inside your browser's localStorage. Temporary muxing files on the server are wiped immediately after streaming.",
-              badge: "Zero Tracking",
-            },
-          ].map((feat) => (
-            <article
-              key={feat.title}
-              className="flex flex-col justify-between rounded-2xl border border-white/10 bg-white/[0.02] p-6 backdrop-blur-lg transition hover:border-violet-500/30"
-            >
-              <div>
-                <div className="flex items-center justify-between">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-violet-500/30 bg-violet-500/10 text-violet-300">
-                    <feat.icon className="h-5 w-5" />
-                  </div>
-                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-300">
-                    {feat.badge}
-                  </span>
-                </div>
-                <h3 className="mt-4 text-base font-bold text-white">
-                  {feat.title}
-                </h3>
-                <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                  {feat.desc}
-                </p>
-              </div>
-            </article>
-          ))}
-        </div>
-      </section>
-
       {/* Developer Credit & Creator Spotlight Section */}
       <section
         id="developer"
@@ -167,7 +69,7 @@ export function FeaturesAndFaq() {
                   Tonmoy Sarker
                 </strong>{" "}
                 is a{" "}
-                <span itemProp="jobTitle" className="text-cyan-300 font-medium">
+                <span itemProp="jobTitle" className="font-medium text-cyan-300">
                   Full Stack & MERN Stack Web Developer
                 </span>{" "}
                 with 3+ years of hands-on experience building high-performance,
@@ -202,7 +104,7 @@ export function FeaturesAndFaq() {
                 </div>
               </div>
 
-              {/* Action Buttons Linking to tonmoysarker.com */}
+              {/* Action Button Linking to tonmoysarker.com */}
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <a
                   href="https://tonmoysarker.com/"
@@ -214,103 +116,64 @@ export function FeaturesAndFaq() {
                   <span>Visit Portfolio — tonmoysarker.com</span>
                   <ArrowUpRight className="h-4 w-4" />
                 </a>
-
-                <a
-                  href="https://github.com/TonmoySarker-BD"
-                  target="_blank"
-                  rel="me external"
-                  className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/[0.05] px-5 py-3.5 text-sm font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/[0.1] hover:text-white"
-                >
-                  <Terminal className="h-4 w-4 text-cyan-400" />
-                  <span>GitHub (@TonmoySarker-BD)</span>
-                  <ExternalLink className="h-3.5 w-3.5 opacity-75" />
-                </a>
               </div>
             </div>
 
-            {/* Right Column: Developer Profile Highlight Card (5 cols) */}
+            {/* Right Column: Developer Image & Visual Card (5 cols) */}
             <div className="lg:col-span-5">
-              <div className="rounded-2xl border border-white/15 bg-[#060811]/90 p-6 shadow-xl">
-                <div className="flex items-center justify-between border-b border-white/10 pb-4">
-                  <div className="flex items-center gap-3.5">
-                    <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 via-indigo-600 to-cyan-500 text-lg font-black text-white shadow-lg shadow-violet-600/30">
-                      TS
-                    </div>
+              <a
+                href="https://tonmoysarker.com/"
+                target="_blank"
+                rel="author external"
+                className="group relative mx-auto block max-w-sm overflow-hidden rounded-3xl border border-white/15 bg-[#060811]/90 p-3 shadow-2xl transition-all duration-300 hover:-translate-y-1 hover:border-cyan-400/40"
+              >
+                <div className="relative aspect-[4/4.2] w-full overflow-hidden rounded-2xl bg-gradient-to-br from-violet-900/40 via-slate-900 to-cyan-900/40">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="https://github.com/TonmoySarker-BD.png"
+                    alt="Tonmoy Sarker — Full Stack Web Developer (tonmoysarker.com)"
+                    itemProp="image"
+                    className="h-full w-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
+                    onError={(e) => {
+                      const target = e.currentTarget;
+                      if (
+                        !target.src.includes("tonmoysarker.com/Tonmoy-Sarker.jpg")
+                      ) {
+                        target.src = "https://tonmoysarker.com/Tonmoy-Sarker.jpg";
+                      }
+                    }}
+                  />
+
+                  {/* Subtle Gradient Overlay */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#060811] via-[#060811]/25 to-transparent" />
+
+                  {/* Top Right Status Badge */}
+                  <div className="absolute top-3.5 right-3.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-black/70 px-3 py-1 text-[11px] font-semibold text-emerald-300 backdrop-blur-md">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                    Available for Projects
+                  </div>
+
+                  {/* Bottom Info Overlay Inside Image Card */}
+                  <div className="absolute inset-x-4 bottom-4 flex items-end justify-between gap-3 rounded-2xl border border-white/15 bg-black/75 p-4 backdrop-blur-xl">
                     <div>
-                      <h3 className="text-lg font-bold text-white">
+                      <h3 className="text-lg font-extrabold text-white">
                         Tonmoy Sarker
                       </h3>
-                      <p className="text-xs font-medium text-cyan-400">
+                      <p className="text-xs font-medium text-cyan-300">
                         Full Stack Web Developer
                       </p>
+                      <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-300">
+                        <span>tonmoysarker.com</span>
+                        <ExternalLink className="h-3 w-3 text-violet-400" />
+                      </p>
+                    </div>
+
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-cyan-500 text-white shadow-lg transition-transform group-hover:scale-110">
+                      <ArrowUpRight className="h-5 w-5" />
                     </div>
                   </div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                    Available
-                  </span>
                 </div>
-
-                <dl className="mt-4 space-y-3 text-xs">
-                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
-                    <dt className="flex items-center gap-2 text-slate-400">
-                      <Globe className="h-4 w-4 text-violet-400" />
-                      <span>Official Portfolio</span>
-                    </dt>
-                    <dd className="font-semibold text-white">
-                      <a
-                        href="https://tonmoysarker.com/"
-                        target="_blank"
-                        rel="author external"
-                        className="flex items-center gap-1 text-cyan-300 hover:underline"
-                      >
-                        tonmoysarker.com
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </dd>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
-                    <dt className="flex items-center gap-2 text-slate-400">
-                      <Layers className="h-4 w-4 text-cyan-400" />
-                      <span>Product Domain</span>
-                    </dt>
-                    <dd className="font-semibold text-white">
-                      <a
-                        href="https://tool.tonmoy.app/"
-                        className="flex items-center gap-1 text-violet-300 hover:underline"
-                      >
-                        tool.tonmoy.app
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </dd>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
-                    <dt className="flex items-center gap-2 text-slate-400">
-                      <Award className="h-4 w-4 text-amber-400" />
-                      <span>Specialization</span>
-                    </dt>
-                    <dd className="font-semibold text-slate-200">
-                      MERN & Next.js Full Stack
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="mt-5 rounded-xl border border-violet-500/20 bg-violet-500/10 p-3.5 text-xs leading-relaxed text-violet-200">
-                  Looking for a custom SaaS platform, full-stack web
-                  application, or modern React/Next.js solution? Connect with{" "}
-                  <a
-                    href="https://tonmoysarker.com/"
-                    target="_blank"
-                    rel="author external"
-                    className="font-bold text-white underline decoration-violet-400 underline-offset-4 hover:text-cyan-300"
-                  >
-                    Tonmoy Sarker at tonmoysarker.com
-                  </a>
-                  .
-                </div>
-              </div>
+              </a>
             </div>
           </div>
         </div>
@@ -355,13 +218,18 @@ export function FeaturesAndFaq() {
                   </a>
                 </li>
                 <li>
-                  <a href="#features" className="hover:text-white">
-                    4K & MP3 Engine
+                  <a href="#developer" className="hover:text-white">
+                    Developer Credit
                   </a>
                 </li>
                 <li>
-                  <a href="#developer" className="hover:text-white">
-                    Developer Credit
+                  <a
+                    href="https://tonmoysarker.com/"
+                    target="_blank"
+                    rel="author external"
+                    className="hover:text-cyan-300"
+                  >
+                    Developer Portfolio
                   </a>
                 </li>
                 <li>
@@ -402,16 +270,6 @@ export function FeaturesAndFaq() {
                   className="inline-flex items-center gap-1 text-cyan-400 hover:underline"
                 >
                   <span>https://tonmoysarker.com/</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-                <span className="text-slate-600">•</span>
-                <a
-                  href="https://github.com/TonmoySarker-BD/Toolix"
-                  target="_blank"
-                  rel="external"
-                  className="inline-flex items-center gap-1 text-violet-400 hover:underline"
-                >
-                  <span>GitHub Repo</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
               </div>

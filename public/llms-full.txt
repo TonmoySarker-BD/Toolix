@@ -27,7 +27,6 @@
 - **Name**: Tonmoy Sarker
 - **Official Portfolio Website**: https://tonmoysarker.com/
 - **Application Hub**: https://tool.tonmoy.app/
-- **GitHub**: https://github.com/TonmoySarker-BD
 - **Title**: Full Stack Web Developer / MERN Stack Developer
 - **Location**: Bangladesh
 - **Specialties**:

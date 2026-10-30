@@ -105,7 +105,6 @@ export default function RootLayout({
       <head>
         <link rel="author" href="https://tonmoysarker.com/" />
         <link rel="me" href="https://tonmoysarker.com/" />
-        <link rel="me" href="https://github.com/TonmoySarker-BD" />
         <SeoJsonLd />
       </head>
       <body className="min-h-screen bg-[#06070b] text-slate-100 antialiased selection:bg-violet-500/30 selection:text-violet-200">
