@@ -8,7 +8,6 @@ import {
   Download,
   Video,
   Music,
-  Sparkles,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -22,9 +21,7 @@ import {
   RotateCcw,
   Film,
   Headphones,
-  Layers,
   ShieldCheck,
-  Zap,
 } from "lucide-react";
 import {
   PLATFORMS,
@@ -46,24 +43,6 @@ import { PlatformIcon } from "./PlatformIcons";
 import { Navbar } from "./Navbar";
 
 const HISTORY_STORAGE_KEY = "toolix_download_history_v1";
-
-const SAMPLE_VIDEOS = [
-  {
-    label: "YouTube 4K Sample",
-    platform: "youtube" as PlatformId,
-    url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
-  },
-  {
-    label: "YouTube Short",
-    platform: "youtube" as PlatformId,
-    url: "https://www.youtube.com/shorts/5qap5aO4i9A",
-  },
-  {
-    label: "Vimeo HD Showcase",
-    platform: "vimeo" as PlatformId,
-    url: "https://vimeo.com/76979871",
-  },
-];
 
 export function MediaWorkspace() {
   const [url, setUrl] = useState("");
@@ -89,20 +68,17 @@ export function MediaWorkspace() {
   const [totalBytes, setTotalBytes] = useState<number | null>(null);
   const [downloadSuccess, setDownloadSuccess] = useState<string | null>(null);
 
-  // Engine status & history
-  const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
-  const [initializingEngine, setInitializingEngine] = useState(false);
+  // History
   const [history, setHistory] = useState<HistoryItem[]>([]);
 
   const resultRef = useRef<HTMLDivElement>(null);
-  const historyRef = useRef<HTMLDivElement>(null);
 
   // Auto-detect platform as user types/pastes
   const detectedPlatform = url.trim()
     ? detectPlatform(url)
     : PLATFORMS[activePlatformTab];
 
-  // Load history and check engine on mount
+  // Load history and silently warm up engine in background
   useEffect(() => {
     try {
       const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
@@ -119,35 +95,20 @@ export function MediaWorkspace() {
     fetch("/api/engine")
       .then((res) => res.json())
       .then((data: EngineStatus) => {
-        setEngineStatus(data);
         if (!data.ready || !data.ffmpegInstalled) {
-          handleInitEngine();
+          fetch("/api/engine?init=true").catch(() => {});
         }
       })
-      .catch(() => {
-        // ignore initial check error
-      });
+      .catch(() => {});
   }, []);
-
-  const handleInitEngine = async () => {
-    setInitializingEngine(true);
-    try {
-      const res = await fetch("/api/engine?init=true");
-      const data: EngineStatus = await res.json();
-      setEngineStatus(data);
-    } catch {
-      // ignore
-    } finally {
-      setInitializingEngine(false);
-    }
-  };
 
   const saveToHistory = (item: HistoryItem) => {
     setHistory((prev) => {
       const filtered = prev.filter(
-        (h) => !(h.url === item.url && h.downloadedFormat === item.downloadedFormat)
+        (h) =>
+          !(h.url === item.url && h.downloadedFormat === item.downloadedFormat)
       );
-      const updated = [item, ...filtered].slice(0, 16);
+      const updated = [item, ...filtered].slice(0, 12);
       try {
         localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
       } catch {
@@ -222,7 +183,6 @@ export function MediaWorkspace() {
       const info = data as ExtractedMediaInfo;
       setMediaInfo(info);
 
-      // Default select 1080p or highest available video format
       if (info.videoFormats.length > 0) {
         const preferredVideo =
           info.videoFormats.find((v) => v.height === 1080) ||
@@ -230,17 +190,8 @@ export function MediaWorkspace() {
         setSelectedVideoId(preferredVideo.id);
       }
 
-      // Default select 320kbps MP3 audio format
       if (info.audioFormats.length > 0) {
         setSelectedAudioId(info.audioFormats[0].id);
-      }
-
-      // Refresh engine status if it auto-installed on first extract
-      if (!engineStatus?.ready) {
-        fetch("/api/engine")
-          .then((r) => r.json())
-          .then((s) => setEngineStatus(s))
-          .catch(() => {});
       }
 
       setTimeout(() => {
@@ -317,7 +268,10 @@ export function MediaWorkspace() {
             mode === "video"
               ? chosenVideo?.formatSelector
               : chosenAudio?.formatSelector,
-          ext: mode === "video" ? chosenVideo?.ext || "mp4" : chosenAudio?.ext || "mp3",
+          ext:
+            mode === "video"
+              ? chosenVideo?.ext || "mp4"
+              : chosenAudio?.ext || "mp3",
           audioQualityArg:
             mode === "audio" ? chosenAudio?.audioQualityArg || "0" : undefined,
           title: mediaInfo.title,
@@ -337,12 +291,13 @@ export function MediaWorkspace() {
       }
 
       const contentLengthHeader = response.headers.get("Content-Length");
-      const total = contentLengthHeader ? parseInt(contentLengthHeader, 10) : null;
+      const total = contentLengthHeader
+        ? parseInt(contentLengthHeader, 10)
+        : null;
       if (total && !Number.isNaN(total)) {
         setTotalBytes(total);
       }
 
-      // Extract filename from Content-Disposition
       const disposition = response.headers.get("Content-Disposition") || "";
       let filename = `${mediaInfo.title.slice(0, 60)}.${
         mode === "video" ? chosenVideo?.ext || "mp4" : chosenAudio?.ext || "mp3"
@@ -384,7 +339,6 @@ export function MediaWorkspace() {
         blob = await response.blob();
       }
 
-      // Trigger browser file save
       const blobUrl = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = blobUrl;
@@ -431,32 +385,16 @@ export function MediaWorkspace() {
     : null;
 
   return (
-    <div id="top" className="min-h-screen flex flex-col">
-      <Navbar
-        engineStatus={engineStatus}
-        initializingEngine={initializingEngine}
-        onInitEngine={handleInitEngine}
-        historyCount={history.length}
-        onScrollToHistory={() =>
-          historyRef.current?.scrollIntoView({ behavior: "smooth" })
-        }
-      />
+    <div id="top" className="flex flex-col">
+      <Navbar />
 
-      {/* Main Hero & Downloader Section */}
+      {/* Clean, Distraction-Free Hero & Downloader Section */}
       <section
         id="downloader"
-        className="relative mx-auto w-full max-w-6xl px-4 pt-10 pb-16 sm:px-6 lg:px-8 lg:pt-16"
+        className="relative mx-auto w-full max-w-5xl px-4 pt-14 pb-12 sm:px-6 lg:px-8 lg:pt-20"
       >
-        {/* Hero Header */}
+        {/* Hero Headline */}
         <div className="mx-auto max-w-3xl text-center">
-          <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-violet-500/30 bg-violet-500/10 px-4 py-1.5 text-xs font-medium text-violet-200 shadow-lg shadow-violet-500/10 backdrop-blur-md">
-            <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-            <span>
-              Universal Media Downloader • YouTube, Facebook, Instagram, TikTok &
-              1,000+ Sites
-            </span>
-          </div>
-
           <h1 className="text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-6xl">
             Download Video & Audio{" "}
             <span className="bg-gradient-to-r from-violet-400 via-cyan-300 to-rose-400 bg-clip-text text-transparent">
@@ -464,7 +402,7 @@ export function MediaWorkspace() {
             </span>
           </h1>
 
-          <p className="mx-auto mt-4 max-w-2xl text-base text-slate-300/90 sm:text-lg">
+          <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-slate-300/90 sm:text-lg">
             Paste any link from YouTube, Facebook, Instagram Reels, TikTok, X,
             SoundCloud, or Vimeo. Extract crystal-clear{" "}
             <span className="font-semibold text-white">4K / 1080p MP4</span> or{" "}
@@ -474,17 +412,20 @@ export function MediaWorkspace() {
         </div>
 
         {/* Platform Switcher Pills */}
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
+        <div className="mt-9 flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
             onClick={() => setActivePlatformTab("universal")}
-            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all ${
+            className={`flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold transition-all ${
               activePlatformTab === "universal" && !url.trim()
                 ? "border-violet-500/50 bg-violet-500/20 text-white shadow-lg shadow-violet-500/15"
                 : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/20 hover:bg-white/[0.06]"
             }`}
           >
-            <PlatformIcon platform="universal" className="h-4 w-4 text-violet-400" />
+            <PlatformIcon
+              platform="universal"
+              className="h-4 w-4 text-violet-400"
+            />
             <span>All Platforms</span>
           </button>
 
@@ -496,7 +437,7 @@ export function MediaWorkspace() {
                 key={pid}
                 type="button"
                 onClick={() => setActivePlatformTab(pid)}
-                className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all ${
+                className={`flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold transition-all ${
                   isDetected
                     ? `${p.badgeBg} text-white shadow-lg`
                     : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/20 hover:bg-white/[0.06]"
@@ -512,23 +453,26 @@ export function MediaWorkspace() {
         </div>
 
         {/* Universal Glassmorphic Input Box */}
-        <div className="mx-auto mt-6 max-w-4xl">
+        <div className="relative mx-auto mt-7 max-w-3xl">
+          {/* Subtle Ambient Glow Behind Search Box */}
+          <div className="pointer-events-none absolute -inset-1 rounded-3xl bg-gradient-to-r from-violet-600/25 via-cyan-500/20 to-indigo-600/25 opacity-75 blur-xl" />
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleExtract();
             }}
-            className={`group relative rounded-2xl border bg-[#0d101b]/90 p-2 shadow-2xl backdrop-blur-2xl transition-all duration-300 ${
+            className={`group relative rounded-2xl border bg-[#0b0e18]/95 p-2.5 shadow-2xl backdrop-blur-2xl transition-all duration-300 ${
               url.trim()
                 ? detectedPlatform.borderGlow
                 : "border-white/15 hover:border-violet-500/40 focus-within:border-violet-500/60"
             }`}
           >
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               {/* Auto-Detected Platform Indicator + Input */}
               <div className="relative flex flex-1 items-center">
                 <div
-                  className={`ml-2 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all ${detectedPlatform.badgeBg} ${detectedPlatform.badgeText}`}
+                  className={`ml-1.5 flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all ${detectedPlatform.badgeBg} ${detectedPlatform.badgeText}`}
                   title={`Detected Platform: ${detectedPlatform.name}`}
                 >
                   <PlatformIcon
@@ -572,7 +516,7 @@ export function MediaWorkspace() {
                 <button
                   type="button"
                   onClick={handlePasteClipboard}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-3.5 py-3.5 text-xs font-semibold text-slate-200 transition hover:border-white/20 hover:bg-white/[0.1]"
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-4 py-3.5 text-xs font-semibold text-slate-200 transition hover:border-white/20 hover:bg-white/[0.1]"
                   title="Paste URL from clipboard"
                 >
                   <ClipboardPaste className="h-4 w-4 text-cyan-400" />
@@ -599,38 +543,6 @@ export function MediaWorkspace() {
               </div>
             </div>
           </form>
-
-          {/* Supported Format Tags & Quick Sample Links */}
-          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 px-2 text-xs text-slate-400">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-slate-500">Capabilities:</span>
-              {detectedPlatform.supportedTypes.map((tag) => (
-                <span
-                  key={tag}
-                  className="rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[11px] text-slate-300"
-                >
-                  {tag}
-                </span>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-slate-500">Quick test:</span>
-              {SAMPLE_VIDEOS.map((sample) => (
-                <button
-                  key={sample.label}
-                  type="button"
-                  onClick={() => {
-                    setUrl(sample.url);
-                    handleExtract(sample.url);
-                  }}
-                  className="rounded-md border border-violet-500/25 bg-violet-500/10 px-2.5 py-0.5 text-[11px] font-medium text-violet-300 transition hover:bg-violet-500/20 hover:text-white"
-                >
-                  {sample.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
 
         {/* Loading Progress Card */}
@@ -750,7 +662,8 @@ export function MediaWorkspace() {
                     <div className="absolute top-3 left-3 flex items-center gap-1.5 rounded-lg border border-white/15 bg-black/75 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-md">
                       <span
                         style={{
-                          color: PLATFORMS[mediaInfo.platformId]?.color || "#fff",
+                          color:
+                            PLATFORMS[mediaInfo.platformId]?.color || "#fff",
                         }}
                       >
                         <PlatformIcon
@@ -920,11 +833,11 @@ export function MediaWorkspace() {
                                 <span
                                   className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
                                     vFmt.height >= 2160
-                                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                                      ? "border border-amber-500/30 bg-amber-500/20 text-amber-300"
                                       : vFmt.height >= 1080
-                                      ? "bg-violet-500/25 text-violet-200 border border-violet-500/30"
+                                      ? "border border-violet-500/30 bg-violet-500/25 text-violet-200"
                                       : vFmt.height >= 720
-                                      ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/30"
+                                      ? "border border-cyan-500/30 bg-cyan-500/20 text-cyan-200"
                                       : "bg-slate-700/60 text-slate-300"
                                   }`}
                                 >
@@ -936,7 +849,7 @@ export function MediaWorkspace() {
                               </div>
 
                               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                                <span className="uppercase text-slate-300 font-medium">
+                                <span className="font-medium uppercase text-slate-300">
                                   {vFmt.ext}
                                 </span>
                                 <span>•</span>
@@ -944,7 +857,7 @@ export function MediaWorkspace() {
                                 {vFmt.fps && vFmt.fps > 30 && (
                                   <>
                                     <span>•</span>
-                                    <span className="text-cyan-300 font-medium">
+                                    <span className="font-medium text-cyan-300">
                                       {vFmt.fps}fps
                                     </span>
                                   </>
@@ -1012,7 +925,7 @@ export function MediaWorkspace() {
                               </div>
 
                               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                                <span className="text-cyan-300 font-medium">
+                                <span className="font-medium text-cyan-300">
                                   {aFmt.qualityTag}
                                 </span>
                                 <span>•</span>
@@ -1076,7 +989,9 @@ export function MediaWorkspace() {
                               totalBytes && downloadedBytes > 0
                                 ? `${Math.min(
                                     100,
-                                    Math.round((downloadedBytes / totalBytes) * 100)
+                                    Math.round(
+                                      (downloadedBytes / totalBytes) * 100
+                                    )
                                   )}%`
                                 : "65%",
                           }}
@@ -1149,139 +1064,94 @@ export function MediaWorkspace() {
           </div>
         )}
 
-        {/* Quick Value Highlights Bar */}
-        <div className="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {[
-            {
-              icon: Layers,
-              title: "4K & 1080p Auto-Mux",
-              desc: "Merges highest video & audio streams automatically via FFmpeg",
-              color: "text-violet-400",
-            },
-            {
-              icon: Headphones,
-              title: "320kbps Studio MP3",
-              desc: "Convert any video or reel to MP3, M4A, WAV, or Opus audio",
-              color: "text-cyan-400",
-            },
-            {
-              icon: Zap,
-              title: "1,000+ Platforms",
-              desc: "YouTube, Facebook, Instagram, TikTok, X, SoundCloud & more",
-              color: "text-amber-400",
-            },
-            {
-              icon: ShieldCheck,
-              title: "No Watermarks or Ads",
-              desc: "Direct clean streams with zero tracking or quality loss",
-              color: "text-emerald-400",
-            },
-          ].map((item) => (
-            <div
-              key={item.title}
-              className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 backdrop-blur-lg"
-            >
-              <item.icon className={`h-5 w-5 ${item.color}`} />
-              <h3 className="mt-2.5 text-sm font-bold text-white">
-                {item.title}
-              </h3>
-              <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                {item.desc}
-              </p>
-            </div>
-          ))}
-        </div>
-
-        {/* Recent Downloads History Section */}
-        <div ref={historyRef} className="mt-14 scroll-mt-24">
-          {history.length > 0 && (
-            <div className="rounded-3xl border border-white/10 bg-white/[0.02] p-6 backdrop-blur-xl">
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
-                <div>
-                  <h2 className="text-lg font-bold text-white">
-                    Recent Downloads
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Saved locally in your browser for quick re-downloading
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={clearHistory}
-                  className="flex items-center gap-1.5 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Clear History</span>
-                </button>
+        {/* Recent Downloads History Section (Only appears when user has downloads) */}
+        {history.length > 0 && (
+          <div className="mt-12 rounded-3xl border border-white/10 bg-white/[0.02] p-6 backdrop-blur-xl">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+              <div>
+                <h2 className="text-lg font-bold text-white">
+                  Recent Downloads
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Saved locally in your browser for quick re-downloading
+                </p>
               </div>
 
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {history.map((item) => {
-                  const p = PLATFORMS[item.platformId] || PLATFORMS.universal;
-                  const thumbUrl = item.thumbnail
-                    ? `/api/proxy-image?url=${encodeURIComponent(item.thumbnail)}`
-                    : null;
-                  return (
-                    <div
-                      key={item.id}
-                      className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0b0e18]/80 p-3 transition hover:border-violet-500/40"
-                    >
-                      <div>
-                        <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/50">
-                          {thumbUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={thumbUrl}
-                              alt={item.title}
-                              className="h-full w-full object-cover"
+              <button
+                type="button"
+                onClick={clearHistory}
+                className="flex items-center gap-1.5 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Clear History</span>
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {history.map((item) => {
+                const p = PLATFORMS[item.platformId] || PLATFORMS.universal;
+                const thumbUrl = item.thumbnail
+                  ? `/api/proxy-image?url=${encodeURIComponent(item.thumbnail)}`
+                  : null;
+                return (
+                  <div
+                    key={item.id}
+                    className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0b0e18]/80 p-3 transition hover:border-violet-500/40"
+                  >
+                    <div>
+                      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/50">
+                        {thumbUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={thumbUrl}
+                            alt={item.title}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-slate-600">
+                            <Film className="h-6 w-6" />
+                          </div>
+                        )}
+                        <span className="absolute top-2 left-2 flex items-center gap-1 rounded-md bg-black/80 px-2 py-0.5 text-[10px] font-semibold text-white">
+                          <span style={{ color: p.color }}>
+                            <PlatformIcon
+                              platform={item.platformId}
+                              className="h-3 w-3"
                             />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-slate-600">
-                              <Film className="h-6 w-6" />
-                            </div>
-                          )}
-                          <span className="absolute top-2 left-2 flex items-center gap-1 rounded-md bg-black/80 px-2 py-0.5 text-[10px] font-semibold text-white">
-                            <span style={{ color: p.color }}>
-                              <PlatformIcon
-                                platform={item.platformId}
-                                className="h-3 w-3"
-                              />
-                            </span>
-                            {p.shortName}
                           </span>
-                          <span className="absolute right-2 bottom-2 rounded-md bg-violet-600/90 px-2 py-0.5 text-[10px] font-bold text-white">
-                            {item.downloadedFormat}
-                          </span>
-                        </div>
-
-                        <h4 className="mt-2.5 line-clamp-2 text-xs font-semibold text-slate-100">
-                          {item.title}
-                        </h4>
+                          {p.shortName}
+                        </span>
+                        <span className="absolute right-2 bottom-2 rounded-md bg-violet-600/90 px-2 py-0.5 text-[10px] font-bold text-white">
+                          {item.downloadedFormat}
+                        </span>
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11px] text-slate-400">
-                        <span>{formatDuration(item.duration)}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUrl(item.url);
-                            handleExtract(item.url);
-                            window.scrollTo({ top: 0, behavior: "smooth" });
-                          }}
-                          className="flex items-center gap-1 font-semibold text-violet-300 hover:text-white"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          <span>Load Again</span>
-                        </button>
-                      </div>
+                      <h4 className="mt-2.5 line-clamp-2 text-xs font-semibold text-slate-100">
+                        {item.title}
+                      </h4>
                     </div>
-                  );
-                })}
-              </div>
+
+                    <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11px] text-slate-400">
+                      <span>{formatDuration(item.duration)}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUrl(item.url);
+                          handleExtract(item.url);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}
+                        className="flex items-center gap-1 font-semibold text-violet-300 hover:text-white"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Load Again</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </section>
     </div>
   );
