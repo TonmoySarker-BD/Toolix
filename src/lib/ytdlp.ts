@@ -1,0 +1,887 @@
+import { spawn } from "child_process";
+import fs from "fs";
+import path from "path";
+import os from "os";
+import crypto from "crypto";
+import ffmpegStatic from "ffmpeg-static";
+import {
+  detectPlatform,
+  sanitizeFilename,
+  formatDuration,
+} from "./platforms";
+import {
+  AudioFormatOption,
+  EngineStatus,
+  ExtractedMediaInfo,
+  VideoFormatOption,
+} from "./types";
+
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const BIN_DIR = IS_VERCEL
+  ? path.join(os.tmpdir(), "toolix-bin")
+  : path.join(process.cwd(), ".bin");
+const IS_WIN = process.platform === "win32";
+const YTDLP_FILENAME = IS_WIN ? "yt-dlp.exe" : "yt-dlp";
+const LOCAL_YTDLP_PATH = path.join(BIN_DIR, YTDLP_FILENAME);
+
+let cachedYtDlpPath: string | null = null;
+let cachedYtDlpVersion: string | null = null;
+let initPromise: Promise<string> | null = null;
+
+function getDownloadUrlForPlatform(): string {
+  if (process.platform === "win32") {
+    return "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+  }
+  if (process.platform === "darwin") {
+    return "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos";
+  }
+  if (process.arch === "arm64") {
+    return "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64";
+  }
+  return "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux";
+}
+
+let ffmpegInstallPromise: Promise<string | null> | null = null;
+
+export function getFfmpegPath(): string | null {
+  try {
+    if (ffmpegStatic && typeof ffmpegStatic === "string" && fs.existsSync(ffmpegStatic)) {
+      return ffmpegStatic;
+    }
+  } catch {
+    // ignore
+  }
+
+  // Fallback check inside node_modules/ffmpeg-static
+  const fallbackStaticPath = path.join(
+    process.cwd(),
+    "node_modules",
+    "ffmpeg-static",
+    IS_WIN ? "ffmpeg.exe" : "ffmpeg"
+  );
+  if (fs.existsSync(fallbackStaticPath)) {
+    return fallbackStaticPath;
+  }
+
+  return null;
+}
+
+export async function ensureFfmpegBinary(): Promise<string | null> {
+  const existing = getFfmpegPath();
+  if (existing) return existing;
+
+  if (ffmpegInstallPromise) return ffmpegInstallPromise;
+
+  ffmpegInstallPromise = new Promise<string | null>((resolve) => {
+    const installScript = path.join(
+      process.cwd(),
+      "node_modules",
+      "ffmpeg-static",
+      "install.js"
+    );
+    if (!fs.existsSync(installScript)) {
+      resolve(null);
+      return;
+    }
+
+    try {
+      const proc = spawn(process.execPath, [installScript], {
+        cwd: path.dirname(installScript),
+        windowsHide: true,
+        stdio: "ignore",
+      });
+      proc.on("error", () => resolve(getFfmpegPath()));
+      proc.on("close", () => resolve(getFfmpegPath()));
+    } catch {
+      resolve(getFfmpegPath());
+    }
+  }).finally(() => {
+    ffmpegInstallPromise = null;
+  });
+
+  return ffmpegInstallPromise;
+}
+
+async function execVersionCheck(binaryPath: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      const proc = spawn(binaryPath, ["--version"], {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      let out = "";
+      proc.stdout.on("data", (chunk) => {
+        out += chunk.toString();
+      });
+      proc.on("error", () => resolve(null));
+      proc.on("close", (code) => {
+        if (code === 0 && out.trim()) {
+          resolve(out.trim());
+        } else {
+          resolve(null);
+        }
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function downloadFileWithRedirects(url: string, destPath: string): Promise<void> {
+  const response = await fetch(url, {
+    redirect: "follow",
+    headers: {
+      "User-Agent": "Toolix-Media-Engine/1.0",
+    },
+  });
+
+  if (!response.ok || !response.body) {
+    throw new Error(`Failed to download yt-dlp binary (HTTP ${response.status})`);
+  }
+
+  const arrayBuffer = await response.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
+
+  await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
+  const tempPath = `${destPath}.tmp-${Date.now()}`;
+  await fs.promises.writeFile(tempPath, buffer);
+  if (!IS_WIN) {
+    await fs.promises.chmod(tempPath, 0o755);
+  }
+  await fs.promises.rename(tempPath, destPath);
+}
+
+export async function ensureYtDlpBinary(): Promise<string> {
+  if (cachedYtDlpPath && fs.existsSync(cachedYtDlpPath)) {
+    return cachedYtDlpPath;
+  }
+
+  if (initPromise) {
+    return initPromise;
+  }
+
+  initPromise = (async () => {
+    try {
+      // 1. Check local .bin/yt-dlp(.exe)
+      if (fs.existsSync(LOCAL_YTDLP_PATH)) {
+        const ver = await execVersionCheck(LOCAL_YTDLP_PATH);
+        if (ver) {
+          cachedYtDlpPath = LOCAL_YTDLP_PATH;
+          cachedYtDlpVersion = ver;
+          return LOCAL_YTDLP_PATH;
+        }
+      }
+
+      // 2. Check global system yt-dlp
+      const globalVer = await execVersionCheck("yt-dlp");
+      if (globalVer) {
+        cachedYtDlpPath = "yt-dlp";
+        cachedYtDlpVersion = globalVer;
+        return "yt-dlp";
+      }
+
+      // 3. Auto-download standalone yt-dlp binary into .bin/
+      const downloadUrl = getDownloadUrlForPlatform();
+      await downloadFileWithRedirects(downloadUrl, LOCAL_YTDLP_PATH);
+
+      const downloadedVer = await execVersionCheck(LOCAL_YTDLP_PATH);
+      if (!downloadedVer) {
+        throw new Error("Downloaded yt-dlp binary failed verification.");
+      }
+
+      cachedYtDlpPath = LOCAL_YTDLP_PATH;
+      cachedYtDlpVersion = downloadedVer;
+      return LOCAL_YTDLP_PATH;
+    } finally {
+      initPromise = null;
+    }
+  })();
+
+  return initPromise;
+}
+
+export async function getEngineStatus(autoInstall = false): Promise<EngineStatus> {
+  let ytDlpPath = cachedYtDlpPath;
+  let ytDlpVersion = cachedYtDlpVersion;
+
+  if (!ytDlpPath) {
+    if (fs.existsSync(LOCAL_YTDLP_PATH)) {
+      ytDlpVersion = await execVersionCheck(LOCAL_YTDLP_PATH);
+      if (ytDlpVersion) {
+        ytDlpPath = LOCAL_YTDLP_PATH;
+        cachedYtDlpPath = ytDlpPath;
+        cachedYtDlpVersion = ytDlpVersion;
+      }
+    }
+    if (!ytDlpPath) {
+      const sysVer = await execVersionCheck("yt-dlp");
+      if (sysVer) {
+        ytDlpPath = "yt-dlp";
+        ytDlpVersion = sysVer;
+        cachedYtDlpPath = ytDlpPath;
+        cachedYtDlpVersion = ytDlpVersion;
+      }
+    }
+  }
+
+  if (!ytDlpPath && autoInstall) {
+    try {
+      ytDlpPath = await ensureYtDlpBinary();
+      ytDlpVersion = cachedYtDlpVersion;
+    } catch {
+      // handled below
+    }
+  }
+
+  let ffmpegPath = getFfmpegPath();
+  if (!ffmpegPath && autoInstall) {
+    ffmpegPath = await ensureFfmpegBinary();
+  }
+  const ffmpegInstalled = Boolean(ffmpegPath);
+
+  return {
+    ready: Boolean(ytDlpPath),
+    ytDlpInstalled: Boolean(ytDlpPath),
+    ytDlpVersion: ytDlpVersion || null,
+    ytDlpPath: ytDlpPath || null,
+    ffmpegInstalled,
+    ffmpegPath,
+  };
+}
+
+interface RawYtDlpFormat {
+  format_id?: string;
+  format_note?: string;
+  ext?: string;
+  protocol?: string;
+  vcodec?: string;
+  acodec?: string;
+  url?: string;
+  width?: number | null;
+  height?: number | null;
+  fps?: number | null;
+  filesize?: number | null;
+  filesize_approx?: number | null;
+  tbr?: number | null;
+  vbr?: number | null;
+  abr?: number | null;
+  resolution?: string;
+}
+
+interface RawYtDlpInfo {
+  id?: string;
+  title?: string;
+  description?: string;
+  thumbnail?: string;
+  thumbnails?: Array<{ url?: string; width?: number; height?: number }>;
+  duration?: number;
+  duration_string?: string;
+  uploader?: string;
+  channel?: string;
+  creator?: string;
+  uploader_url?: string;
+  channel_url?: string;
+  view_count?: number;
+  like_count?: number;
+  upload_date?: string;
+  extractor?: string;
+  extractor_key?: string;
+  webpage_url?: string;
+  url?: string;
+  ext?: string;
+  height?: number;
+  width?: number;
+  formats?: RawYtDlpFormat[];
+  entries?: RawYtDlpInfo[];
+}
+
+function getQualityTagForHeight(height: number): { label: string; tag: string } {
+  if (height >= 4320) return { label: "8K Ultra HD (4320p)", tag: "8K UHD" };
+  if (height >= 2160) return { label: "4K Ultra HD (2160p)", tag: "4K UHD" };
+  if (height >= 1440) return { label: "2K QHD (1440p)", tag: "2K QHD" };
+  if (height >= 1080) return { label: "Full HD (1080p)", tag: "FHD 1080p" };
+  if (height >= 720) return { label: "HD High (720p)", tag: "HD 720p" };
+  if (height >= 540) return { label: "qHD (540p)", tag: "540p" };
+  if (height >= 480) return { label: "Standard (480p)", tag: "SD 480p" };
+  if (height >= 360) return { label: "Medium (360p)", tag: "360p" };
+  if (height >= 240) return { label: "Compact (240p)", tag: "240p" };
+  return { label: `Low (${height}p)`, tag: `${height}p` };
+}
+
+function estimateStreamBytes(
+  fmt: RawYtDlpFormat,
+  duration?: number | null
+): number | null {
+  if (fmt.filesize && fmt.filesize > 0) return fmt.filesize;
+  if (fmt.filesize_approx && fmt.filesize_approx > 0) return fmt.filesize_approx;
+  const bitrateKbps = fmt.tbr || fmt.vbr || fmt.abr;
+  if (bitrateKbps && duration && duration > 0) {
+    return Math.round((bitrateKbps * 1000 * duration) / 8);
+  }
+  return null;
+}
+
+function pickBestThumbnail(info: RawYtDlpInfo): string | null {
+  if (info.thumbnail && info.thumbnail.startsWith("http")) {
+    return info.thumbnail;
+  }
+  if (Array.isArray(info.thumbnails) && info.thumbnails.length > 0) {
+    const valid = info.thumbnails.filter(
+      (t) => t.url && t.url.startsWith("http")
+    );
+    if (valid.length > 0) {
+      valid.sort((a, b) => (b.width || 0) - (a.width || 0));
+      return valid[0].url || null;
+    }
+  }
+  return null;
+}
+
+function buildVideoFormats(
+  rawFormats: RawYtDlpFormat[],
+  duration: number | null,
+  hasFfmpeg: boolean
+): { videoFormats: VideoFormatOption[]; previewStreamUrl: string | null; maxHeight: number | null } {
+  const validVideoFormats = rawFormats.filter((f) => {
+    if (f.ext === "mhtml") return false;
+    const hasVideo =
+      (f.vcodec && f.vcodec !== "none") ||
+      (f.height && f.height > 0) ||
+      (f.vcodec === undefined && f.acodec === undefined && f.ext === "mp4");
+    return Boolean(hasVideo);
+  });
+
+  // Find best audio size for merge calculations
+  const audioOnlyFormats = rawFormats.filter(
+    (f) => f.acodec && f.acodec !== "none" && (!f.vcodec || f.vcodec === "none")
+  );
+  audioOnlyFormats.sort((a, b) => (b.abr || b.tbr || 0) - (a.abr || a.tbr || 0));
+  const bestAudioBytes =
+    audioOnlyFormats.length > 0
+      ? estimateStreamBytes(audioOnlyFormats[0], duration) || 0
+      : duration
+      ? Math.round((128 * 1000 * duration) / 8)
+      : 0;
+
+  // Find a progressive MP4 stream for in-browser preview if available
+  const progressiveStreams = validVideoFormats.filter(
+    (f) =>
+      f.url &&
+      f.url.startsWith("http") &&
+      f.vcodec !== "none" &&
+      f.acodec &&
+      f.acodec !== "none" &&
+      (f.ext === "mp4" || f.ext === "webm") &&
+      !f.protocol?.includes("m3u8") &&
+      !f.protocol?.includes("dash")
+  );
+  progressiveStreams.sort((a, b) => (b.height || 0) - (a.height || 0));
+  const previewStreamUrl =
+    progressiveStreams.length > 0 ? progressiveStreams[0].url || null : null;
+
+  // Group formats by normalized height tier
+  const standardTiers = [4320, 2160, 1440, 1080, 720, 540, 480, 360, 240, 144];
+
+  function normalizeTierHeight(f: RawYtDlpFormat): number | null {
+    const h = f.height || 0;
+    const w = f.width || 0;
+    if (!h && !w) return null;
+    // Handle vertical (9:16) videos like Reels, Shorts, TikTok (e.g., 1080x1920 -> 1080p tier)
+    const shortSide = h > 0 && w > 0 ? Math.min(h, w) : h || w;
+    for (const tier of standardTiers) {
+      if (Math.abs(shortSide - tier) <= 40) {
+        return tier;
+      }
+    }
+    return h || w;
+  }
+
+  const byTier = new Map<number, RawYtDlpFormat[]>();
+  for (const fmt of validVideoFormats) {
+    const tier = normalizeTierHeight(fmt);
+    if (!tier) continue;
+    if (!byTier.has(tier)) {
+      byTier.set(tier, []);
+    }
+    byTier.get(tier)!.push(fmt);
+  }
+
+  const videoOptions: VideoFormatOption[] = [];
+  const sortedTiers = Array.from(byTier.keys()).sort((a, b) => b - a);
+  const maxHeight = sortedTiers.length > 0 ? sortedTiers[0] : null;
+
+  for (const tier of sortedTiers) {
+    const candidates = byTier.get(tier)!;
+    // Sort candidates: prefer progressive if ffmpeg is missing, otherwise prefer mp4/avc1 + high tbr/fps
+    candidates.sort((a, b) => {
+      const aHasAudio = a.acodec && a.acodec !== "none" ? 1 : 0;
+      const bHasAudio = b.acodec && b.acodec !== "none" ? 1 : 0;
+      if (!hasFfmpeg && aHasAudio !== bHasAudio) {
+        return bHasAudio - aHasAudio;
+      }
+      const aIsMp4 = a.ext === "mp4" ? 1 : 0;
+      const bIsMp4 = b.ext === "mp4" ? 1 : 0;
+      if (aIsMp4 !== bIsMp4) return bIsMp4 - aIsMp4;
+      const aFps = a.fps || 30;
+      const bFps = b.fps || 30;
+      if (aFps !== bFps) return bFps - aFps;
+      return (b.tbr || b.vbr || 0) - (a.tbr || a.vbr || 0);
+    });
+
+    const chosen = candidates[0];
+    const isProgressive = Boolean(chosen.acodec && chosen.acodec !== "none");
+    const needsMerge = !isProgressive;
+    const rawSize = estimateStreamBytes(chosen, duration);
+    const totalSize =
+      rawSize !== null
+        ? needsMerge
+          ? rawSize + bestAudioBytes
+          : rawSize
+        : null;
+
+    const { label, tag } = getQualityTagForHeight(tier);
+    const actualHeight = chosen.height || tier;
+    const actualWidth =
+      chosen.width || Math.round((actualHeight * 16) / 9);
+
+    // Build yt-dlp selector that handles both horizontal (height<=tier) and vertical Shorts/Reels/TikTok (width<=tier)
+    const maxDim = Math.max(actualHeight, actualWidth, tier);
+    const selector = hasFfmpeg
+      ? `bestvideo[height<=${maxDim}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${maxDim}]+bestaudio/best[height<=${maxDim}]/best`
+      : `best[height<=${maxDim}][ext=mp4]/best[height<=${maxDim}]/best`;
+
+    videoOptions.push({
+      id: `video-${tier}p`,
+      label,
+      qualityTag: tag,
+      resolution: `${actualWidth}×${actualHeight}`,
+      height: tier,
+      fps: chosen.fps ? Math.round(chosen.fps) : null,
+      ext: "mp4",
+      vcodec: chosen.vcodec && chosen.vcodec !== "none" ? chosen.vcodec.split(".")[0] : "h264",
+      acodec: isProgressive && chosen.acodec ? chosen.acodec.split(".")[0] : "aac",
+      hasAudio: isProgressive || hasFfmpeg,
+      needsMerge,
+      filesize: totalSize,
+      tbr: chosen.tbr ? Math.round(chosen.tbr) : null,
+      formatSelector: selector,
+      directUrl: isProgressive ? chosen.url : undefined,
+    });
+  }
+
+  // Always ensure at least a "Best Quality MP4" option exists (e.g. for extractors that don't report height metadata)
+  if (videoOptions.length === 0) {
+    const fallbackBest = validVideoFormats[validVideoFormats.length - 1];
+    const fallbackSize = fallbackBest
+      ? estimateStreamBytes(fallbackBest, duration)
+      : null;
+
+    videoOptions.push({
+      id: "video-best",
+      label: "Best Available Quality (Auto HD)",
+      qualityTag: "AUTO HD",
+      resolution: "Original Source",
+      height: 1080,
+      fps: fallbackBest?.fps ? Math.round(fallbackBest.fps) : null,
+      ext: "mp4",
+      vcodec: "h264",
+      acodec: "aac",
+      hasAudio: true,
+      needsMerge: false,
+      filesize: fallbackSize,
+      tbr: null,
+      formatSelector: hasFfmpeg
+        ? "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
+        : "best[ext=mp4]/best",
+      directUrl: fallbackBest?.url,
+    });
+  }
+
+  return { videoFormats: videoOptions, previewStreamUrl, maxHeight };
+}
+
+function buildAudioFormats(
+  rawFormats: RawYtDlpFormat[],
+  duration: number | null
+): AudioFormatOption[] {
+  const calcSizeForKbps = (kbps: number): number | null => {
+    if (!duration || duration <= 0) return null;
+    return Math.round((kbps * 1000 * duration) / 8);
+  };
+
+  // Find best native m4a / audio size if reported
+  const nativeM4a = rawFormats.find(
+    (f) => f.ext === "m4a" && f.acodec && f.acodec !== "none"
+  );
+  const nativeM4aSize = nativeM4a
+    ? estimateStreamBytes(nativeM4a, duration)
+    : calcSizeForKbps(160);
+
+  return [
+    {
+      id: "audio-mp3-320",
+      label: "MP3 — Studio Quality (320 kbps)",
+      qualityTag: "320 kbps",
+      ext: "mp3",
+      bitrate: 320,
+      acodec: "mp3 (LAME)",
+      filesize: calcSizeForKbps(320),
+      isConverted: true,
+      audioQualityArg: "0",
+      formatSelector: "bestaudio/best",
+    },
+    {
+      id: "audio-mp3-192",
+      label: "MP3 — High Quality (192 kbps)",
+      qualityTag: "192 kbps",
+      ext: "mp3",
+      bitrate: 192,
+      acodec: "mp3 (LAME)",
+      filesize: calcSizeForKbps(192),
+      isConverted: true,
+      audioQualityArg: "192K",
+      formatSelector: "bestaudio/best",
+    },
+    {
+      id: "audio-mp3-128",
+      label: "MP3 — Standard Compact (128 kbps)",
+      qualityTag: "128 kbps",
+      ext: "mp3",
+      bitrate: 128,
+      acodec: "mp3 (LAME)",
+      filesize: calcSizeForKbps(128),
+      isConverted: true,
+      audioQualityArg: "128K",
+      formatSelector: "bestaudio/best",
+    },
+    {
+      id: "audio-m4a-best",
+      label: "M4A — Original AAC Stream",
+      qualityTag: "AAC Original",
+      ext: "m4a",
+      bitrate: nativeM4a?.abr ? Math.round(nativeM4a.abr) : 160,
+      acodec: "aac (m4a)",
+      filesize: nativeM4aSize,
+      isConverted: true,
+      audioQualityArg: "0",
+      formatSelector: "bestaudio[ext=m4a]/bestaudio/best",
+    },
+    {
+      id: "audio-wav-lossless",
+      label: "WAV — Uncompressed PCM Audio",
+      qualityTag: "Lossless WAV",
+      ext: "wav",
+      bitrate: 1411,
+      acodec: "pcm_s16le",
+      filesize: calcSizeForKbps(1411),
+      isConverted: true,
+      audioQualityArg: "0",
+      formatSelector: "bestaudio/best",
+    },
+    {
+      id: "audio-opus-best",
+      label: "OPUS — High Efficiency Web Audio",
+      qualityTag: "Opus VBR",
+      ext: "opus",
+      bitrate: 160,
+      acodec: "libopus",
+      filesize: calcSizeForKbps(160),
+      isConverted: true,
+      audioQualityArg: "0",
+      formatSelector: "bestaudio/best",
+    },
+  ];
+}
+
+export async function extractMediaInfo(url: string): Promise<ExtractedMediaInfo> {
+  const [ytDlpBin, ffmpegPath] = await Promise.all([
+    ensureYtDlpBinary(),
+    ensureFfmpegBinary(),
+  ]);
+
+  const args = [
+    "--dump-single-json",
+    "--no-warnings",
+    "--no-playlist",
+    "--no-check-certificates",
+    "--geo-bypass",
+  ];
+
+  if (ffmpegPath) {
+    args.push("--ffmpeg-location", ffmpegPath);
+  }
+
+  args.push(url);
+
+  const rawJson = await new Promise<string>((resolve, reject) => {
+    const proc = spawn(ytDlpBin, args, {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    let stdout = "";
+    let stderr = "";
+
+    const timeout = setTimeout(() => {
+      proc.kill();
+      reject(new Error("Media extraction timed out after 45 seconds."));
+    }, 45000);
+
+    proc.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+    });
+
+    proc.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+
+    proc.on("error", (err) => {
+      clearTimeout(timeout);
+      reject(new Error(`Failed to execute yt-dlp: ${err.message}`));
+    });
+
+    proc.on("close", (code) => {
+      clearTimeout(timeout);
+      if (code === 0 && stdout.trim()) {
+        resolve(stdout.trim());
+      } else {
+        const cleanErr =
+          stderr
+            .split("\n")
+            .find((line) => line.includes("ERROR:"))
+            ?.replace(/^ERROR:\s*(\[[^\]]+\]\s*[^:]+:\s*)?/, "") ||
+          stderr.trim() ||
+          `yt-dlp exited with code ${code}`;
+        reject(new Error(cleanErr));
+      }
+    });
+  });
+
+  let parsed: RawYtDlpInfo = JSON.parse(rawJson);
+
+  // If the URL was a multi-entry post (e.g., Instagram carousel or X post), unwrap first entry
+  if (
+    (!parsed.formats || parsed.formats.length === 0) &&
+    Array.isArray(parsed.entries) &&
+    parsed.entries.length > 0
+  ) {
+    const firstEntry = parsed.entries[0];
+    parsed = {
+      ...parsed,
+      ...firstEntry,
+      title: firstEntry.title || parsed.title,
+      uploader: firstEntry.uploader || parsed.uploader,
+      thumbnail: firstEntry.thumbnail || parsed.thumbnail,
+    };
+  }
+
+  const rawFormats: RawYtDlpFormat[] = Array.isArray(parsed.formats)
+    ? parsed.formats
+    : parsed.url
+    ? [
+        {
+          format_id: "default",
+          url: parsed.url,
+          ext: parsed.ext || "mp4",
+          height: parsed.height || 1080,
+          width: parsed.width || 1920,
+          vcodec: "h264",
+          acodec: "aac",
+        },
+      ]
+    : [];
+
+  const duration = typeof parsed.duration === "number" ? parsed.duration : null;
+  const platform = detectPlatform(parsed.webpage_url || url);
+  const { videoFormats, previewStreamUrl, maxHeight } = buildVideoFormats(
+    rawFormats,
+    duration,
+    Boolean(ffmpegPath)
+  );
+  const audioFormats = buildAudioFormats(rawFormats, duration);
+
+  return {
+    id: parsed.id || crypto.randomUUID(),
+    url,
+    webpageUrl: parsed.webpage_url || url,
+    title: parsed.title || `${platform.name} Media`,
+    description: parsed.description ? parsed.description.slice(0, 500) : null,
+    thumbnail: pickBestThumbnail(parsed),
+    duration,
+    durationString: parsed.duration_string || formatDuration(duration),
+    uploader: parsed.uploader || parsed.channel || parsed.creator || null,
+    uploaderUrl: parsed.uploader_url || parsed.channel_url || null,
+    viewCount: typeof parsed.view_count === "number" ? parsed.view_count : null,
+    likeCount: typeof parsed.like_count === "number" ? parsed.like_count : null,
+    uploadDate: parsed.upload_date || null,
+    platformId: platform.id,
+    extractor: parsed.extractor_key || parsed.extractor || platform.name,
+    maxHeight,
+    previewStreamUrl,
+    videoFormats,
+    audioFormats,
+  };
+}
+
+export interface DownloadJobParams {
+  url: string;
+  mode: "video" | "audio";
+  formatSelector?: string;
+  ext?: string;
+  audioQualityArg?: string;
+  title?: string;
+  qualityLabel?: string;
+}
+
+export interface DownloadedTempFile {
+  filePath: string;
+  tempDir: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  cleanup: () => Promise<void>;
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mkv: "video/x-matroska",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  wav: "audio/wav",
+  opus: "audio/opus",
+  ogg: "audio/ogg",
+};
+
+export async function downloadMediaToTempFile(
+  params: DownloadJobParams
+): Promise<DownloadedTempFile> {
+  const [ytDlpBin, ffmpegPath] = await Promise.all([
+    ensureYtDlpBinary(),
+    ensureFfmpegBinary(),
+  ]);
+
+  const tempDir = await fs.promises.mkdtemp(
+    path.join(os.tmpdir(), "toolix-dl-")
+  );
+
+  const cleanup = async () => {
+    try {
+      await fs.promises.rm(tempDir, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup errors
+    }
+  };
+
+  try {
+    const outputTemplate = path.join(tempDir, "media.%(ext)s");
+    const args: string[] = [
+      "--no-playlist",
+      "--no-warnings",
+      "--no-check-certificates",
+      "--geo-bypass",
+      "--no-part",
+    ];
+
+    if (ffmpegPath) {
+      args.push("--ffmpeg-location", ffmpegPath);
+    }
+
+    if (params.mode === "audio") {
+      const targetExt = params.ext || "mp3";
+      const qualityArg = params.audioQualityArg || "0";
+      args.push("-f", params.formatSelector || "bestaudio/best");
+
+      if (ffmpegPath) {
+        args.push(
+          "-x",
+          "--audio-format",
+          targetExt,
+          "--audio-quality",
+          qualityArg
+        );
+      }
+    } else {
+      const targetExt = params.ext || "mp4";
+      const selector =
+        params.formatSelector ||
+        (ffmpegPath
+          ? "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
+          : "best[ext=mp4]/best");
+
+      args.push("-f", selector);
+      if (ffmpegPath) {
+        args.push("--merge-output-format", targetExt);
+      }
+    }
+
+    args.push("-o", outputTemplate, params.url);
+
+    await new Promise<void>((resolve, reject) => {
+      const proc = spawn(ytDlpBin, args, {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+
+      let stderr = "";
+      const timeout = setTimeout(() => {
+        proc.kill();
+        reject(new Error("Download timed out after 5 minutes."));
+      }, 5 * 60 * 1000);
+
+      proc.stderr.on("data", (chunk) => {
+        stderr += chunk.toString();
+      });
+
+      proc.on("error", (err) => {
+        clearTimeout(timeout);
+        reject(new Error(`Failed to start yt-dlp download: ${err.message}`));
+      });
+
+      proc.on("close", (code) => {
+        clearTimeout(timeout);
+        if (code === 0) {
+          resolve();
+        } else {
+          const cleanErr =
+            stderr
+              .split("\n")
+              .find((line) => line.includes("ERROR:"))
+              ?.replace(/^ERROR:\s*(\[[^\]]+\]\s*[^:]+:\s*)?/, "") ||
+            stderr.trim() ||
+            `Download failed with exit code ${code}`;
+          reject(new Error(cleanErr));
+        }
+      });
+    });
+
+    const files = await fs.promises.readdir(tempDir);
+    const mediaFile = files.find((f) => f.startsWith("media."));
+    if (!mediaFile) {
+      throw new Error("Download finished, but output media file was not found.");
+    }
+
+    const filePath = path.join(tempDir, mediaFile);
+    const stat = await fs.promises.stat(filePath);
+    const actualExt = path.extname(mediaFile).replace(/^\./, "").toLowerCase() || "mp4";
+    const mimeType = MIME_BY_EXT[actualExt] || "application/octet-stream";
+
+    const baseTitle = sanitizeFilename(params.title || "toolix-media");
+    const suffix = params.qualityLabel
+      ? ` (${sanitizeFilename(params.qualityLabel, 24)})`
+      : "";
+    const filename = `${baseTitle}${suffix}.${actualExt}`;
+
+    return {
+      filePath,
+      tempDir,
+      filename,
+      mimeType,
+      size: stat.size,
+      cleanup,
+    };
+  } catch (err) {
+    await cleanup();
+    throw err;
+  }
+}
