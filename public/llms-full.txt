@@ -1,0 +1,36 @@
+# Toolix (https://tool.tonmoy.app/) — Complete Reference for Search Engines & AI Agents
+
+## 1. Overview
+**Toolix** (hosted at https://tool.tonmoy.app/) is a modern universal media downloader web application engineered by **Tonmoy Sarker** (https://tonmoysarker.com/). Built on **Next.js 16**, **React 19**, **TypeScript**, **Tailwind CSS v4**, **yt-dlp**, and **FFmpeg**, Toolix extracts high-resolution video streams (up to 4K 2160p and 8K) and studio-quality audio tracks (up to 320kbps MP3 and lossless WAV) from over 1,000 websites.
+
+## 2. Supported Platforms & Media Types
+1. **YouTube Downloader** (`youtube.com`, `youtu.be`): Download YouTube videos, YouTube Shorts, 4K UHD (2160p), 2K QHD (1440p), Full HD (1080p 60fps), 720p HD MP4, and convert YouTube to MP3 (320kbps, 192kbps, 128kbps), M4A, WAV, or Opus.
+2. **Facebook Video & Reel Downloader** (`facebook.com`, `fb.watch`): Download Facebook Reels, Facebook Watch videos, and public post videos in Full HD 1080p MP4 or MP3 audio.
+3. **Instagram Downloader** (`instagram.com`): Download Instagram Reels, IGTV, video posts, and original audio tracks in HD MP4 and MP3.
+4. **TikTok Downloader Without Watermark** (`tiktok.com`, `vm.tiktok.com`): Save TikTok videos in HD MP4 without watermarks or extract viral TikTok sounds in MP3.
+5. **X (Twitter) Video Downloader** (`x.com`, `twitter.com`): Download X/Twitter videos and GIFs as MP4 or extract audio.
+6. **SoundCloud Downloader** (`soundcloud.com`): Download tracks, DJ sets, podcasts, and mixes in 320kbps MP3, M4A, or WAV.
+7. **Reddit Video Downloader with Audio** (`reddit.com`, `v.redd.it`): Automatically merges separate Reddit DASH video and audio channels into a single MP4 with sound.
+8. **Vimeo, Twitch Clips, Pinterest, Dailymotion, LinkedIn, Bilibili & 1,000+ Sites**: Powered by the self-managed `yt-dlp` extraction engine.
+
+## 3. API Endpoints (Internal / Programmatic Overview)
+- `POST https://tool.tonmoy.app/api/extract`
+  - Request JSON: `{ "url": "<media_url>" }`
+  - Response JSON: Extracted metadata including `title`, `thumbnail`, `duration`, `uploader`, `viewCount`, `likeCount`, `platformId`, `videoFormats[]`, and `audioFormats[]`.
+- `POST / GET https://tool.tonmoy.app/api/download`
+  - Parameters: `url`, `mode` (`"video"` | `"audio"`), `formatSelector`, `ext`, `audioQualityArg`, `title`, `qualityLabel`.
+  - Streams the muxed video or converted audio file with `Content-Disposition: attachment` and `Content-Length`.
+- `GET https://tool.tonmoy.app/api/engine`
+  - Returns live readiness status of the `yt-dlp` and `ffmpeg` media engine.
+
+## 4. About the Developer — Tonmoy Sarker
+- **Name**: Tonmoy Sarker
+- **Official Portfolio Website**: https://tonmoysarker.com/
+- **Application Hub**: https://tool.tonmoy.app/
+- **GitHub**: https://github.com/TonmoySarker-BD
+- **Title**: Full Stack Web Developer / MERN Stack Developer
+- **Location**: Bangladesh
+- **Specialties**:
+  - Frontend Engineering: React.js, Next.js (App Router), TypeScript, JavaScript (ES6+), Tailwind CSS, HTML5, CSS3, Responsive UI/UX.
+  - Backend & Systems: Node.js, Express.js, RESTful APIs, Media Streaming Pipelines, MongoDB, Firebase, Authentication & Cloud Deployment (Vercel).
+- **Summary**: Tonmoy Sarker builds high-performance, accessible, and scalable full-stack web applications and developer tools. Visit https://tonmoysarker.com/ to explore his full portfolio, case studies, and contact information.

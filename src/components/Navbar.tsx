@@ -7,7 +7,8 @@ import {
   Cpu,
   CheckCircle2,
   Loader2,
-  Sparkles,
+  Code2,
+  ExternalLink,
 } from "lucide-react";
 import { EngineStatus } from "@/lib/types";
 
@@ -49,13 +50,17 @@ export function Navbar({
               </span>
             </div>
             <span className="text-[11px] text-slate-400">
-              Universal Video & Audio Engine
+              By{" "}
+              <span className="font-medium text-slate-300">Tonmoy Sarker</span>
             </span>
           </div>
         </a>
 
         {/* Navigation Links */}
-        <nav className="hidden items-center gap-7 text-sm font-medium text-slate-300 md:flex">
+        <nav
+          aria-label="Primary Navigation"
+          className="hidden items-center gap-7 text-sm font-medium text-slate-300 md:flex"
+        >
           <a
             href="#downloader"
             className="transition-colors hover:text-white"
@@ -72,17 +77,17 @@ export function Navbar({
             href="#features"
             className="transition-colors hover:text-white"
           >
-            Features
+            Capabilities
           </a>
           <a
-            href="#faq"
+            href="#developer"
             className="transition-colors hover:text-white"
           >
-            FAQ
+            Developer
           </a>
         </nav>
 
-        {/* Engine Status & History Actions */}
+        {/* Engine Status, History & Developer Portfolio Link */}
         <div className="flex items-center gap-2.5 sm:gap-3">
           {engineStatus?.ready ? (
             <div
@@ -135,11 +140,15 @@ export function Navbar({
           </button>
 
           <a
-            href="#downloader"
+            href="https://tonmoysarker.com/"
+            target="_blank"
+            rel="author external"
+            title="Visit Tonmoy Sarker — Full Stack Web Developer Portfolio"
             className="hidden items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-md shadow-violet-600/20 transition hover:brightness-110 lg:flex"
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>4K & MP3</span>
+            <Code2 className="h-3.5 w-3.5" />
+            <span>Tonmoy Sarker</span>
+            <ExternalLink className="h-3 w-3 opacity-80" />
           </a>
         </div>
       </div>

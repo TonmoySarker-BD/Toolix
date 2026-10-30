@@ -1,0 +1,22 @@
+# Toolix — Universal Video & Audio Downloader (https://tool.tonmoy.app/)
+
+> Toolix is a free, high-speed universal video and audio downloader web application built with Next.js, TypeScript, yt-dlp, and FFmpeg. It enables instant extraction of 4K/1080p HD MP4 videos and 320kbps studio MP3/WAV/M4A/Opus audio from YouTube, Facebook, Instagram, TikTok, X (Twitter), SoundCloud, Vimeo, Reddit, Twitch, Pinterest, Dailymotion, LinkedIn, and over 1,000+ platforms without watermarks.
+
+## Author & Developer Attribution
+- **Creator & Lead Engineer**: [Tonmoy Sarker](https://tonmoysarker.com/)
+- **Role**: Full Stack & MERN Stack Web Developer (React, Next.js, TypeScript, Node.js, Express.js, MongoDB, Tailwind CSS)
+- **Developer Portfolio**: https://tonmoysarker.com/
+- **Application Live URL**: https://tool.tonmoy.app/
+- **GitHub Profile**: https://github.com/TonmoySarker-BD
+- **Source Repository**: https://github.com/TonmoySarker-BD/Toolix
+
+## Core Capabilities
+- **Universal Platform Detection**: Automatically recognizes links from YouTube (Videos & Shorts), Facebook (Watch, Reels, Public Videos), Instagram (Reels, Posts, IGTV), TikTok (Watermark-free HD), X/Twitter, SoundCloud, Vimeo, Reddit, Twitch, Pinterest, Dailymotion, LinkedIn, Bilibili, and 1,000+ sites.
+- **True 4K & 1080p Auto-Muxing**: Combines separate DASH video and AAC audio streams using static FFmpeg into a single playable MP4 container.
+- **Studio-Grade Audio Extraction**: Converts any video or audio stream to 320kbps MP3, 192kbps MP3, 128kbps MP3, Original M4A (AAC), Lossless WAV, or Opus.
+- **Privacy-First Architecture**: Zero user tracking, CORS-safe thumbnail proxy, and local browser history stored exclusively in `localStorage`.
+
+## Key URLs & Documentation for AI Agents
+- [Toolix Web Application](https://tool.tonmoy.app/): Main interactive universal video and audio downloader interface.
+- [Full AI Agent Context](https://tool.tonmoy.app/llms-full.txt): Detailed technical specifications, API documentation, and developer profile.
+- [Tonmoy Sarker Official Portfolio](https://tonmoysarker.com/): Full Stack Web Developer portfolio, projects, skills, and contact details.
