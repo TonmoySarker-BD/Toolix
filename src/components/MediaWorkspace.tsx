@@ -385,7 +385,7 @@ export function MediaWorkspace() {
     <section
       id="downloader"
       aria-labelledby="hero-heading"
-      className="relative mx-auto w-full max-w-5xl px-4 pt-12 pb-12 sm:px-6 lg:px-8 lg:pt-16"
+      className="relative mx-auto w-full max-w-5xl px-4 pt-12 pb-12 sm:px-6 lg:px-8 lg:pt-16 min-h-svh"
     >
       {/* Hero Headline */}
       <div className="mx-auto max-w-3xl text-center">
