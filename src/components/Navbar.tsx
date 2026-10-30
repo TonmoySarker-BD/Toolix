@@ -1,52 +1,56 @@
-"use client";
-
 import React from "react";
+import Image from "next/image";
 import { Code2, ExternalLink } from "lucide-react";
 
 export function Navbar() {
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-white/[0.08] bg-[#06070b]/80 backdrop-blur-2xl">
+    <header className="sticky top-0 z-50 w-full border-b border-white/10 bg-[#06070b]/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
         {/* Brand Logo using Portfolio Logo */}
         <a
           href="#top"
-          className="group flex items-center gap-3 focus:outline-none"
+          aria-label="Toolix by Tonmoy Sarker — Home"
+          className="group flex items-center gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 rounded-xl"
         >
-          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-amber-500/30 bg-[#090b12]/90 p-1.5 shadow-lg shadow-amber-500/10 transition-transform duration-300 group-hover:scale-105">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
+          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-amber-500/35 bg-[#090b12] p-1.5 shadow-md transition-transform duration-200 group-hover:scale-105">
+            <Image
               src="/logo.png"
-              alt="Toolix by Tonmoy Sarker Logo"
-              className="h-full w-full object-contain"
+              alt="Toolix Logo"
+              width={28}
+              height={28}
+              priority
+              className="h-7 w-7 object-contain"
             />
           </div>
           <div className="flex flex-col">
             <div className="flex items-center gap-2">
-              <span className="bg-gradient-to-r from-white via-slate-100 to-slate-300 bg-clip-text text-xl font-bold tracking-tight text-transparent">
+              <span className="text-xl font-bold tracking-tight text-white">
                 Toolix
               </span>
-              <span className="rounded-full border border-violet-500/30 bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-violet-300">
+              <span className="rounded-full border border-violet-400/40 bg-violet-950/80 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-200">
                 PRO
               </span>
             </div>
-            <span className="text-[11px] text-slate-400">
+            <span className="text-xs text-slate-300">
               By{" "}
-              <span className="font-medium text-slate-300">Tonmoy Sarker</span>
+              <span className="font-semibold text-white">Tonmoy Sarker</span>
             </span>
           </div>
         </a>
 
-        {/* Developer Portfolio Button */}
+        {/* Developer Portfolio Button (WCAG AAA Contrast >= 7:1) */}
         <a
           href="https://tonmoysarker.com/"
           target="_blank"
           rel="author external"
-          title="Visit Tonmoy Sarker — Full Stack Web Developer Portfolio"
-          className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-500 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-violet-600/20 transition hover:brightness-110 sm:text-sm"
+          className="flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-700 bg-gradient-to-r from-violet-700 via-indigo-700 to-blue-700 px-4 py-2.5 text-xs font-bold text-white shadow-md transition hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 sm:text-sm"
         >
-          <Code2 className="h-4 w-4" />
+          <Code2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Tonmoy Sarker</span>
-          <ExternalLink className="h-3.5 w-3.5 opacity-85" />
+          <ExternalLink
+            className="h-3.5 w-3.5 shrink-0 opacity-90"
+            aria-hidden="true"
+          />
         </a>
       </div>
     </header>
