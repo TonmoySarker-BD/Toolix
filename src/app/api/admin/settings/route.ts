@@ -7,8 +7,9 @@ import {
 } from "@/lib/analytics";
 import { normalizeMediaUrl } from "@/lib/platforms";
 import {
-  extractMediaInfo,
+  diagnoseMediaExtraction,
   getEngineStatus,
+  inspectCookiesHealth,
   normalizeCookiesContent,
   validateProxyUrl,
 } from "@/lib/ytdlp";
@@ -16,21 +17,6 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-function summarizeCookies(text: string): {
-  hasCookies: boolean;
-  cookieRows: number;
-} {
-  const trimmed = text.trim();
-  if (!trimmed) return { hasCookies: false, cookieRows: 0 };
-  const rows = trimmed
-    .split("\n")
-    .filter((line) => {
-      const l = line.trim();
-      return l && (!l.startsWith("#") || l.startsWith("#HttpOnly_"));
-    }).length;
-  return { hasCookies: true, cookieRows: rows };
-}
 
 export async function GET(req: NextRequest) {
   if (!isRequestAdminAuthorized(req)) {
@@ -42,14 +28,17 @@ export async function GET(req: NextRequest) {
       getEngineStatus(true),
       getDynamicAdminSettings(),
     ]);
-    const summary = summarizeCookies(dyn.cookiesText);
+    const health = inspectCookiesHealth(dyn.cookiesText);
 
     return NextResponse.json(
       {
         engine,
         dynamicSettings: {
-          hasCookies: summary.hasCookies,
-          cookieRows: summary.cookieRows,
+          hasCookies: health.hasCookies,
+          cookieRows: health.cookieRows,
+          youtubeCookiesCount: health.youtubeCookiesCount,
+          hasYouTubeLoginTokens: health.hasYouTubeLoginTokens,
+          expiredCookiesCount: health.expiredCookiesCount,
           proxyUrl: dyn.proxyUrl || "",
           envProxyConfigured: Boolean(process.env.YTDLP_PROXY?.trim()),
           updatedAt: dyn.updatedAt,
@@ -83,27 +72,31 @@ export async function POST(req: NextRequest) {
     }
 
     const startedAt = Date.now();
-    try {
-      const info = await extractMediaInfo(normalized);
+    const report = await diagnoseMediaExtraction(normalized);
+    if (report.ok && report.info) {
       return NextResponse.json({
         ok: true,
         latencyMs: Date.now() - startedAt,
-        title: info.title,
-        uploader: info.uploader,
-        platformId: info.platformId,
-        extractor: info.extractor,
-        maxHeight: info.maxHeight,
-        videoFormatsCount: info.videoFormats.length,
-        audioFormatsCount: info.audioFormats.length,
-      });
-    } catch (err: unknown) {
-      return NextResponse.json({
-        ok: false,
-        latencyMs: Date.now() - startedAt,
-        error:
-          err instanceof Error ? err.message : "Media extraction test failed.",
+        title: report.info.title,
+        uploader: report.info.uploader,
+        platformId: report.info.platformId,
+        extractor: report.info.extractor,
+        maxHeight: report.info.maxHeight,
+        videoFormatsCount: report.info.videoFormats.length,
+        audioFormatsCount: report.info.audioFormats.length,
+        warnings: report.warnings,
+        cookiesRotated: report.cookiesRotated,
       });
     }
+
+    return NextResponse.json({
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      error: report.rawError || "Media extraction test failed.",
+      warnings: report.warnings,
+      cookiesRotated: report.cookiesRotated,
+      botBlocked: report.botBlocked,
+    });
   }
 
   // Save dynamic admin settings
@@ -123,15 +116,18 @@ export async function POST(req: NextRequest) {
     const result = await saveDynamicAdminSettings(updatePayload);
     invalidateDynamicSettingsCache();
     const engine = await getEngineStatus(false);
-    const summary = summarizeCookies(result.settings.cookiesText);
+    const health = inspectCookiesHealth(result.settings.cookiesText);
 
     return NextResponse.json({
       ok: true,
       savedToMongo: result.savedToMongo,
       engine,
       dynamicSettings: {
-        hasCookies: summary.hasCookies,
-        cookieRows: summary.cookieRows,
+        hasCookies: health.hasCookies,
+        cookieRows: health.cookieRows,
+        youtubeCookiesCount: health.youtubeCookiesCount,
+        hasYouTubeLoginTokens: health.hasYouTubeLoginTokens,
+        expiredCookiesCount: health.expiredCookiesCount,
         proxyUrl: result.settings.proxyUrl,
         envProxyConfigured: Boolean(process.env.YTDLP_PROXY?.trim()),
         updatedAt: result.settings.updatedAt,

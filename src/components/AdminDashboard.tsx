@@ -57,6 +57,9 @@ interface AdminSettingsResponse {
   dynamicSettings: {
     hasCookies: boolean;
     cookieRows: number;
+    youtubeCookiesCount?: number;
+    hasYouTubeLoginTokens?: boolean;
+    expiredCookiesCount?: number;
     proxyUrl: string;
     envProxyConfigured: boolean;
     updatedAt: number | null;
@@ -74,6 +77,9 @@ interface DiagnosticTestResult {
   videoFormatsCount?: number;
   audioFormatsCount?: number;
   error?: string;
+  warnings?: string[];
+  cookiesRotated?: boolean;
+  botBlocked?: boolean;
 }
 
 function formatRelativeTime(ts: number): string {
@@ -2132,9 +2138,24 @@ export function AdminDashboard() {
                     : "Unauthenticated"}
                 </p>
                 <p className="mt-1 text-[11px] text-slate-300">
-                  {settingsData?.dynamicSettings.hasCookies
-                    ? `${settingsData.dynamicSettings.cookieRows} cookie rows in MongoDB`
-                    : "Upload cookies below for YouTube"}
+                  {settingsData?.dynamicSettings.hasCookies ? (
+                    <>
+                      {settingsData.dynamicSettings.cookieRows} rows •{" "}
+                      <span
+                        className={
+                          settingsData.dynamicSettings.hasYouTubeLoginTokens
+                            ? "text-emerald-300"
+                            : "text-amber-300"
+                        }
+                      >
+                        {settingsData.dynamicSettings.hasYouTubeLoginTokens
+                          ? "YT login tokens present"
+                          : "Missing YT login tokens"}
+                      </span>
+                    </>
+                  ) : (
+                    "Upload cookies below for YouTube"
+                  )}
                 </p>
               </div>
 
@@ -2236,6 +2257,37 @@ export function AdminDashboard() {
                   />
                 </div>
 
+                {/* Anti-Rotation Export Guide */}
+                <div className="mt-4 rounded-xl border border-amber-400/25 bg-amber-950/25 p-3.5 text-[11px] leading-relaxed text-amber-100/90">
+                  <p className="font-bold text-amber-200">
+                    Important — Prevent YouTube Cookie Rotation:
+                  </p>
+                  <ol className="mt-1.5 list-decimal space-y-0.5 pl-4 text-slate-200">
+                    <li>
+                      Open a fresh <strong>Incognito / Private</strong> window
+                      (enable your cookie exporter extension in Incognito).
+                    </li>
+                    <li>
+                      Sign in to a dedicated/spare YouTube account (do{" "}
+                      <strong>not</strong> use an account open in your normal
+                      browser, or YouTube will rotate tokens within seconds).
+                    </li>
+                    <li>
+                      In that same Incognito tab, open{" "}
+                      <code className="rounded bg-black/40 px-1 py-0.5 text-cyan-200">
+                        https://www.youtube.com/robots.txt
+                      </code>
+                      .
+                    </li>
+                    <li>
+                      Export <code className="text-cyan-200">cookies.txt</code>{" "}
+                      immediately, then{" "}
+                      <strong>close the Incognito window right away</strong>{" "}
+                      before uploading here.
+                    </li>
+                  </ol>
+                </div>
+
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
                   <div className="text-[11px] text-slate-400">
                     {settingsData?.dynamicSettings.updatedAt ? (
@@ -2320,21 +2372,27 @@ export function AdminDashboard() {
                 {testResult && (
                   <div
                     className={`mt-4 rounded-2xl border p-4 text-xs ${
-                      testResult.ok
+                      testResult.ok && !testResult.cookiesRotated
                         ? "border-emerald-400/40 bg-emerald-950/40 text-emerald-100"
+                        : testResult.ok && testResult.cookiesRotated
+                        ? "border-amber-400/40 bg-amber-950/40 text-amber-100"
                         : "border-rose-400/40 bg-rose-950/50 text-rose-100"
                     }`}
                   >
                     <div className="flex items-center justify-between font-bold">
                       <span className="flex items-center gap-1.5">
-                        {testResult.ok ? (
+                        {testResult.ok && !testResult.cookiesRotated ? (
                           <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                        ) : testResult.ok && testResult.cookiesRotated ? (
+                          <AlertTriangle className="h-4 w-4 text-amber-400" />
                         ) : (
                           <AlertCircle className="h-4 w-4 text-rose-400" />
                         )}
                         <span>
-                          {testResult.ok
+                          {testResult.ok && !testResult.cookiesRotated
                             ? "Extraction Succeeded!"
+                            : testResult.ok && testResult.cookiesRotated
+                            ? "Extracted via IP Fallback — Cookies Rotated!"
                             : "Extraction Failed"}
                         </span>
                       </span>
@@ -2342,6 +2400,18 @@ export function AdminDashboard() {
                         {testResult.latencyMs}ms
                       </span>
                     </div>
+
+                    {testResult.cookiesRotated && (
+                      <div className="mt-2.5 rounded-xl border border-amber-400/35 bg-amber-950/60 p-2.5 text-[11px] text-amber-100">
+                        <strong>Cookie Rotation Detected:</strong> YouTube
+                        reported that the stored cookies are no longer valid
+                        (rotated in browser). Re-export using{" "}
+                        <code className="text-cyan-200">
+                          Incognito → youtube.com/robots.txt → Close Window
+                        </code>{" "}
+                        so Vercel datacenter IPs stay authenticated.
+                      </div>
+                    )}
 
                     {testResult.ok ? (
                       <div className="mt-2.5 space-y-1 text-[11px] text-slate-200">
@@ -2365,9 +2435,17 @@ export function AdminDashboard() {
                         </p>
                       </div>
                     ) : (
-                      <p className="mt-2 font-mono text-[11px] text-rose-200">
+                      <p className="mt-2 break-words font-mono text-[11px] text-rose-200">
                         {testResult.error}
                       </p>
+                    )}
+
+                    {testResult.warnings && testResult.warnings.length > 0 && (
+                      <div className="mt-2.5 space-y-1 border-t border-white/10 pt-2 font-mono text-[10px] text-amber-200/90">
+                        {testResult.warnings.map((w, idx) => (
+                          <p key={idx}>WARN: {w}</p>
+                        ))}
+                      </div>
                     )}
                   </div>
                 )}

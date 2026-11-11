@@ -15,7 +15,11 @@ import {
   ExtractedMediaInfo,
   VideoFormatOption,
 } from "./types";
-import { getDynamicAdminSettings } from "./analytics";
+import {
+  getDynamicAdminSettings,
+  invalidateDynamicSettingsCache,
+  saveDynamicAdminSettings,
+} from "./analytics";
 
 const IS_VERCEL = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 const BIN_DIR = IS_VERCEL
@@ -161,29 +165,133 @@ export function normalizeCookiesContent(raw: string): string {
   const hasNetscapeHeader = /^#\s*(Netscape\s+)?HTTP\s+Cookie\s+File/im.test(
     trimmed
   );
-  const lines = trimmed.split("\n");
-  const hasCookieRows = lines.some((line) => {
-    const l = line.trim();
-    if (!l || (l.startsWith("#") && !l.startsWith("#HttpOnly_"))) return false;
-    return l.split("\t").length >= 7;
-  });
+  const normalizedLines: string[] = [];
+  let cookieRowCount = 0;
 
-  if (!hasNetscapeHeader && !hasCookieRows) {
+  for (const rawLine of trimmed.split("\n")) {
+    const l = rawLine.trim();
+    if (!l || (l.startsWith("#") && !l.startsWith("#HttpOnly_"))) {
+      normalizedLines.push(rawLine);
+      continue;
+    }
+    if (l.split("\t").length >= 7) {
+      normalizedLines.push(l);
+      cookieRowCount += 1;
+      continue;
+    }
+    // Recover copy-pasted Netscape rows where tabs were converted to spaces
+    const spaceParts = l.split(/\s+/);
+    if (
+      spaceParts.length >= 7 &&
+      /^(TRUE|FALSE)$/i.test(spaceParts[1]) &&
+      /^(TRUE|FALSE)$/i.test(spaceParts[3]) &&
+      /^\d+$/.test(spaceParts[4])
+    ) {
+      const fixedRow = [
+        spaceParts[0],
+        spaceParts[1].toUpperCase(),
+        spaceParts[2],
+        spaceParts[3].toUpperCase(),
+        spaceParts[4],
+        spaceParts[5],
+        spaceParts.slice(6).join(" "),
+      ].join("\t");
+      normalizedLines.push(fixedRow);
+      cookieRowCount += 1;
+      continue;
+    }
+    normalizedLines.push(rawLine);
+  }
+
+  if (!hasNetscapeHeader && cookieRowCount === 0) {
     throw new Error(
       "Invalid cookies format. Please provide a Netscape cookies.txt file or a JSON cookie export."
     );
   }
 
+  const rebuilt = normalizedLines.join("\n").trim();
   const withHeader = hasNetscapeHeader
-    ? trimmed
-    : `# Netscape HTTP Cookie File\n${trimmed}`;
+    ? rebuilt
+    : `# Netscape HTTP Cookie File\n${rebuilt}`;
 
   return `${withHeader}\n`;
 }
 
+export interface CookieHealthSummary {
+  hasCookies: boolean;
+  cookieRows: number;
+  youtubeCookiesCount: number;
+  hasYouTubeLoginTokens: boolean;
+  expiredCookiesCount: number;
+}
+
+export function inspectCookiesHealth(text: string): CookieHealthSummary {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return {
+      hasCookies: false,
+      cookieRows: 0,
+      youtubeCookiesCount: 0,
+      hasYouTubeLoginTokens: false,
+      expiredCookiesCount: 0,
+    };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  let cookieRows = 0;
+  let youtubeCookiesCount = 0;
+  let expiredCookiesCount = 0;
+  const youtubeAuthNames = new Set<string>();
+
+  for (const line of trimmed.split("\n")) {
+    const l = line.trim();
+    if (!l || (l.startsWith("#") && !l.startsWith("#HttpOnly_"))) continue;
+    const cols = l.split("\t");
+    if (cols.length < 7) continue;
+    cookieRows += 1;
+
+    const domain = cols[0].replace(/^#HttpOnly_/i, "").toLowerCase();
+    const expiry = Number(cols[4]);
+    const name = cols[5];
+
+    if (Number.isFinite(expiry) && expiry > 0 && expiry < nowSec) {
+      expiredCookiesCount += 1;
+    }
+
+    if (
+      domain.includes("youtube.com") ||
+      domain.includes("google.com")
+    ) {
+      youtubeCookiesCount += 1;
+      if (
+        name === "SID" ||
+        name === "__Secure-1PSID" ||
+        name === "__Secure-3PSID" ||
+        name === "SAPISID" ||
+        name === "__Secure-1PAPISID" ||
+        name === "LOGIN_INFO"
+      ) {
+        youtubeAuthNames.add(name);
+      }
+    }
+  }
+
+  return {
+    hasCookies: cookieRows > 0,
+    cookieRows,
+    youtubeCookiesCount,
+    hasYouTubeLoginTokens:
+      youtubeAuthNames.has("SAPISID") ||
+      youtubeAuthNames.has("__Secure-1PAPISID") ||
+      youtubeAuthNames.has("__Secure-1PSID") ||
+      youtubeAuthNames.has("SID"),
+    expiredCookiesCount,
+  };
+}
+
 interface PreparedAuthArgs {
   args: string[];
-  cleanup: () => Promise<void>;
+  finish: (opts?: { succeeded?: boolean; stderr?: string }) => Promise<void>;
 }
 
 async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
@@ -206,13 +314,17 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
   }
 
   let rawCookiesText = dynamicSettings.cookiesText?.trim() || "";
+  let fromAdminDb = Boolean(rawCookiesText);
 
   if (!rawCookiesText) {
     for (const candidate of getDefaultCookieFileCandidates()) {
       try {
         if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
           rawCookiesText = await fs.promises.readFile(candidate, "utf8");
-          if (rawCookiesText.trim()) break;
+          if (rawCookiesText.trim()) {
+            fromAdminDb = false;
+            break;
+          }
         }
       } catch {
         // ignore unreadable candidate
@@ -222,6 +334,7 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
 
   if (!rawCookiesText && process.env.YTDLP_COOKIES?.trim()) {
     rawCookiesText = process.env.YTDLP_COOKIES.trim();
+    fromAdminDb = false;
   }
 
   if (!rawCookiesText && process.env.YTDLP_COOKIES_BASE64?.trim()) {
@@ -230,6 +343,7 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
         process.env.YTDLP_COOKIES_BASE64.trim(),
         "base64"
       ).toString("utf8");
+      fromAdminDb = false;
     } catch {
       throw new Error(
         "Failed to decode YTDLP_COOKIES_BASE64 environment variable."
@@ -251,11 +365,39 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
 
       return {
         args: [...extraArgs, "--cookies", cookieFilePath],
-        cleanup: async () => {
+        finish: async (opts) => {
           try {
-            await fs.promises.rm(authTempDir, { recursive: true, force: true });
+            // If yt-dlp refreshed session cookies (e.g. SIDCC) during a valid authenticated run, sync back to MongoDB
+            if (
+              fromAdminDb &&
+              opts?.succeeded &&
+              !/cookies are no longer valid/i.test(opts.stderr || "") &&
+              fs.existsSync(cookieFilePath)
+            ) {
+              const updatedText = await fs.promises.readFile(
+                cookieFilePath,
+                "utf8"
+              );
+              const health = inspectCookiesHealth(updatedText);
+              if (
+                health.hasYouTubeLoginTokens &&
+                updatedText.trim() &&
+                updatedText.trim() !== normalized.trim()
+              ) {
+                await saveDynamicAdminSettings({
+                  cookiesText: updatedText,
+                }).catch(() => {});
+                invalidateDynamicSettingsCache();
+              }
+            }
           } catch {
-            // ignore cleanup errors
+            // ignore sync errors
+          } finally {
+            try {
+              await fs.promises.rm(authTempDir, { recursive: true, force: true });
+            } catch {
+              // ignore cleanup errors
+            }
           }
         },
       };
@@ -271,13 +413,13 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
     }
     return {
       args: [...extraArgs, "--cookies-from-browser", browserSpec],
-      cleanup: async () => {},
+      finish: async () => {},
     };
   }
 
   return {
     args: extraArgs,
-    cleanup: async () => {},
+    finish: async () => {},
   };
 }
 
@@ -859,7 +1001,32 @@ function buildAudioFormats(
   ];
 }
 
-export async function extractMediaInfo(url: string): Promise<ExtractedMediaInfo> {
+export interface DiagnosticExtractionReport {
+  ok: boolean;
+  info?: ExtractedMediaInfo;
+  rawError?: string;
+  warnings: string[];
+  cookiesRotated: boolean;
+  botBlocked: boolean;
+}
+
+function parseYtDlpWarnings(stderr: string): string[] {
+  const seen = new Set<string>();
+  for (const line of stderr.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("WARNING:")) continue;
+    // Ignore benign codec metadata notices
+    if (/Unknown codec iamf/i.test(trimmed)) continue;
+    const clean = trimmed.replace(/^WARNING:\s*/, "").trim();
+    if (clean) seen.add(clean);
+  }
+  return Array.from(seen);
+}
+
+async function runExtractionCore(
+  url: string,
+  includeWarnings: boolean
+): Promise<{ info: ExtractedMediaInfo; stderr: string }> {
   const [ytDlpBin, ffmpegPath, auth] = await Promise.all([
     ensureYtDlpBinary(),
     ensureFfmpegBinary(),
@@ -868,7 +1035,7 @@ export async function extractMediaInfo(url: string): Promise<ExtractedMediaInfo>
 
   const args = [
     "--dump-single-json",
-    "--no-warnings",
+    ...(includeWarnings ? [] : ["--no-warnings"]),
     "--no-playlist",
     "--no-check-certificates",
     "--geo-bypass",
@@ -881,7 +1048,10 @@ export async function extractMediaInfo(url: string): Promise<ExtractedMediaInfo>
 
   args.push("--", url);
 
-  let rawJson: string;
+  let rawJson = "";
+  let capturedStderr = "";
+  let succeeded = false;
+
   try {
     rawJson = await new Promise<string>((resolve, reject) => {
       const proc = spawn(ytDlpBin, args, {
@@ -894,6 +1064,7 @@ export async function extractMediaInfo(url: string): Promise<ExtractedMediaInfo>
 
       const timeout = setTimeout(() => {
         proc.kill();
+        capturedStderr = stderr;
         reject(new Error("Media extraction timed out after 45 seconds."));
       }, 45000);
 
@@ -907,12 +1078,15 @@ export async function extractMediaInfo(url: string): Promise<ExtractedMediaInfo>
 
       proc.on("error", (err) => {
         clearTimeout(timeout);
+        capturedStderr = stderr;
         reject(new Error(`Failed to execute yt-dlp: ${err.message}`));
       });
 
       proc.on("close", (code) => {
         clearTimeout(timeout);
+        capturedStderr = stderr;
         if (code === 0 && stdout.trim()) {
+          succeeded = true;
           resolve(stdout.trim());
         } else {
           const cleanErr =
@@ -922,12 +1096,14 @@ export async function extractMediaInfo(url: string): Promise<ExtractedMediaInfo>
               ?.replace(/^ERROR:\s*(\[[^\]]+\]\s*[^:]+:\s*)?/, "") ||
             stderr.trim() ||
             `yt-dlp exited with code ${code}`;
-          reject(new Error(formatUserFacingYtDlpError(cleanErr)));
+          const errObj = new Error(cleanErr) as Error & { stderr?: string };
+          errObj.stderr = stderr;
+          reject(errObj);
         }
       });
     });
   } finally {
-    await auth.cleanup();
+    await auth.finish({ succeeded, stderr: capturedStderr });
   }
 
   let parsed: RawYtDlpInfo = JSON.parse(rawJson);
@@ -974,26 +1150,70 @@ export async function extractMediaInfo(url: string): Promise<ExtractedMediaInfo>
   const audioFormats = buildAudioFormats(rawFormats, duration);
 
   return {
-    id: parsed.id || crypto.randomUUID(),
-    url,
-    webpageUrl: parsed.webpage_url || url,
-    title: parsed.title || `${platform.name} Media`,
-    description: parsed.description ? parsed.description.slice(0, 500) : null,
-    thumbnail: pickBestThumbnail(parsed),
-    duration,
-    durationString: parsed.duration_string || formatDuration(duration),
-    uploader: parsed.uploader || parsed.channel || parsed.creator || null,
-    uploaderUrl: parsed.uploader_url || parsed.channel_url || null,
-    viewCount: typeof parsed.view_count === "number" ? parsed.view_count : null,
-    likeCount: typeof parsed.like_count === "number" ? parsed.like_count : null,
-    uploadDate: parsed.upload_date || null,
-    platformId: platform.id,
-    extractor: parsed.extractor_key || parsed.extractor || platform.name,
-    maxHeight,
-    previewStreamUrl,
-    videoFormats,
-    audioFormats,
+    stderr: capturedStderr,
+    info: {
+      id: parsed.id || crypto.randomUUID(),
+      url,
+      webpageUrl: parsed.webpage_url || url,
+      title: parsed.title || `${platform.name} Media`,
+      description: parsed.description ? parsed.description.slice(0, 500) : null,
+      thumbnail: pickBestThumbnail(parsed),
+      duration,
+      durationString: parsed.duration_string || formatDuration(duration),
+      uploader: parsed.uploader || parsed.channel || parsed.creator || null,
+      uploaderUrl: parsed.uploader_url || parsed.channel_url || null,
+      viewCount: typeof parsed.view_count === "number" ? parsed.view_count : null,
+      likeCount: typeof parsed.like_count === "number" ? parsed.like_count : null,
+      uploadDate: parsed.upload_date || null,
+      platformId: platform.id,
+      extractor: parsed.extractor_key || parsed.extractor || platform.name,
+      maxHeight,
+      previewStreamUrl,
+      videoFormats,
+      audioFormats,
+    },
   };
+}
+
+export async function extractMediaInfo(url: string): Promise<ExtractedMediaInfo> {
+  try {
+    const { info } = await runExtractionCore(url, false);
+    return info;
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : "Failed to extract media.";
+    throw new Error(formatUserFacingYtDlpError(rawMsg));
+  }
+}
+
+export async function diagnoseMediaExtraction(
+  url: string
+): Promise<DiagnosticExtractionReport> {
+  try {
+    const { info, stderr } = await runExtractionCore(url, true);
+    const warnings = parseYtDlpWarnings(stderr);
+    return {
+      ok: true,
+      info,
+      warnings,
+      cookiesRotated: /cookies are no longer valid/i.test(stderr),
+      botBlocked: false,
+    };
+  } catch (err: unknown) {
+    const rawError =
+      err instanceof Error ? err.message : "Media extraction test failed.";
+    const stderr =
+      err && typeof err === "object" && "stderr" in err && typeof err.stderr === "string"
+        ? err.stderr
+        : rawError;
+    const warnings = parseYtDlpWarnings(stderr);
+    return {
+      ok: false,
+      rawError,
+      warnings,
+      cookiesRotated: /cookies are no longer valid/i.test(stderr),
+      botBlocked: /not a bot|sign in to confirm/i.test(stderr),
+    };
+  }
 }
 
 export interface DownloadJobParams {
@@ -1092,6 +1312,9 @@ export async function downloadMediaToTempFile(
 
     args.push("-o", outputTemplate, "--", params.url);
 
+    let dlSucceeded = false;
+    let dlStderr = "";
+
     try {
       await new Promise<void>((resolve, reject) => {
         const proc = spawn(ytDlpBin, args, {
@@ -1102,6 +1325,7 @@ export async function downloadMediaToTempFile(
         let stderr = "";
         const timeout = setTimeout(() => {
           proc.kill();
+          dlStderr = stderr;
           reject(new Error("Download timed out after 5 minutes."));
         }, 5 * 60 * 1000);
 
@@ -1111,12 +1335,15 @@ export async function downloadMediaToTempFile(
 
         proc.on("error", (err) => {
           clearTimeout(timeout);
+          dlStderr = stderr;
           reject(new Error(`Failed to start yt-dlp download: ${err.message}`));
         });
 
         proc.on("close", (code) => {
           clearTimeout(timeout);
+          dlStderr = stderr;
           if (code === 0) {
+            dlSucceeded = true;
             resolve();
           } else {
             const cleanErr =
@@ -1131,7 +1358,7 @@ export async function downloadMediaToTempFile(
         });
       });
     } finally {
-      await auth.cleanup();
+      await auth.finish({ succeeded: dlSucceeded, stderr: dlStderr });
     }
 
     const files = await fs.promises.readdir(tempDir);
