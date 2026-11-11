@@ -15,6 +15,7 @@ import {
   ExtractedMediaInfo,
   VideoFormatOption,
 } from "./types";
+import { getDynamicAdminSettings } from "./analytics";
 
 const IS_VERCEL = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 const BIN_DIR = IS_VERCEL
@@ -45,10 +46,19 @@ function getDefaultCookieFileCandidates(): string[] {
   return Array.from(new Set(candidates));
 }
 
-export function detectConfiguredAuth(): {
+export async function detectConfiguredAuth(): Promise<{
   configured: boolean;
-  source: "file" | "env" | "browser" | null;
-} {
+  source: "admin-db" | "file" | "env" | "browser" | null;
+}> {
+  try {
+    const dyn = await getDynamicAdminSettings();
+    if (dyn.cookiesText?.trim()) {
+      return { configured: true, source: "admin-db" };
+    }
+  } catch {
+    // ignore dynamic settings error
+  }
+
   for (const filePath of getDefaultCookieFileCandidates()) {
     try {
       if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
@@ -74,7 +84,18 @@ export function detectConfiguredAuth(): {
   return { configured: false, source: null };
 }
 
-function normalizeCookiesContent(raw: string): string {
+export function validateProxyUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (!SAFE_PROXY_URL_RE.test(trimmed)) {
+    throw new Error(
+      "Invalid proxy URL. Expected http://, https://, socks5://, or socks5h:// URL."
+    );
+  }
+  return trimmed;
+}
+
+export function normalizeCookiesContent(raw: string): string {
   if (raw.includes("\0")) {
     throw new Error("Invalid cookies content.");
   }
@@ -166,27 +187,36 @@ interface PreparedAuthArgs {
 }
 
 async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
-  const extraArgs: string[] = [];
-  const proxyUrl = process.env.YTDLP_PROXY?.trim();
+  const extraArgs: string[] = ["--js-runtimes", "node"];
+  const dynamicSettings = await getDynamicAdminSettings().catch(() => ({
+    cookiesText: "",
+    proxyUrl: "",
+    updatedAt: null,
+  }));
+
+  const proxyUrl =
+    dynamicSettings.proxyUrl?.trim() || process.env.YTDLP_PROXY?.trim() || "";
   if (proxyUrl) {
     if (!SAFE_PROXY_URL_RE.test(proxyUrl)) {
       throw new Error(
-        "Invalid YTDLP_PROXY value. Expected http://, https://, socks5://, or socks5h:// URL."
+        "Invalid proxy URL. Expected http://, https://, socks5://, or socks5h:// URL."
       );
     }
     extraArgs.push("--proxy", proxyUrl);
   }
 
-  let rawCookiesText = "";
+  let rawCookiesText = dynamicSettings.cookiesText?.trim() || "";
 
-  for (const candidate of getDefaultCookieFileCandidates()) {
-    try {
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-        rawCookiesText = await fs.promises.readFile(candidate, "utf8");
-        if (rawCookiesText.trim()) break;
+  if (!rawCookiesText) {
+    for (const candidate of getDefaultCookieFileCandidates()) {
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          rawCookiesText = await fs.promises.readFile(candidate, "utf8");
+          if (rawCookiesText.trim()) break;
+        }
+      } catch {
+        // ignore unreadable candidate
       }
-    } catch {
-      // ignore unreadable candidate
     }
   }
 
@@ -471,7 +501,7 @@ export async function getEngineStatus(autoInstall = false): Promise<EngineStatus
     ffmpegPath = await ensureFfmpegBinary();
   }
   const ffmpegInstalled = Boolean(ffmpegPath);
-  const auth = detectConfiguredAuth();
+  const auth = await detectConfiguredAuth();
 
   return {
     ready: Boolean(ytDlpPath),

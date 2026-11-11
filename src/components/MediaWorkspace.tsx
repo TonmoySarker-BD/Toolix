@@ -272,6 +272,9 @@ export function MediaWorkspace() {
           audioQualityArg:
             mode === "audio" ? chosenAudio?.audioQualityArg || "0" : undefined,
           title: mediaInfo.title,
+          uploader: mediaInfo.uploader,
+          thumbnail: mediaInfo.thumbnail,
+          mediaDuration: mediaInfo.duration,
           qualityLabel,
         }),
       });

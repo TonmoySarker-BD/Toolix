@@ -74,5 +74,5 @@ export interface EngineStatus {
   ffmpegInstalled: boolean;
   ffmpegPath: string | null;
   cookiesConfigured?: boolean;
-  authSource?: "file" | "env" | "browser" | null;
+  authSource?: "admin-db" | "file" | "env" | "browser" | null;
 }

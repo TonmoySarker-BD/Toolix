@@ -3,10 +3,12 @@ import { Navbar } from "@/components/Navbar";
 import { MediaWorkspace } from "@/components/MediaWorkspace";
 import { SupportedPlatformsSection } from "@/components/SupportedPlatformsSection";
 import { FeaturesAndFaq, SiteFooter } from "@/components/FeaturesAndFaq";
+import { AnalyticsTracker } from "@/components/AnalyticsTracker";
 
 export default function HomePage() {
   return (
     <div id="top" className="relative min-h-screen overflow-x-hidden bg-[#06070b]">
+      <AnalyticsTracker />
       {/* Ambient Glows & Geometric Grid Pattern */}
       <div
         aria-hidden="true"

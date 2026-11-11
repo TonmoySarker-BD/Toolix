@@ -1,13 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
-import { normalizeMediaUrl } from "@/lib/platforms";
+import { detectPlatform, normalizeMediaUrl } from "@/lib/platforms";
 import { downloadMediaToTempFile, DownloadJobParams } from "@/lib/ytdlp";
+import {
+  extractVisitorMeta,
+  recordDownloadHistory,
+  recordTelemetryEvent,
+} from "@/lib/analytics";
+import { isRequestAdminAuthorized } from "@/lib/adminAuth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-async function handleDownload(params: DownloadJobParams) {
+interface ExtendedDownloadParams extends DownloadJobParams {
+  uploader?: string | null;
+  thumbnail?: string | null;
+  mediaDuration?: number | null;
+  adminDownload?: boolean;
+}
+
+async function handleDownload(
+  req: NextRequest,
+  params: ExtendedDownloadParams
+) {
+  const startedAt = Date.now();
+  const meta = extractVisitorMeta(req);
+  const skipTracking =
+    params.adminDownload === true && isRequestAdminAuthorized(req);
+
   const normalizedUrl = normalizeMediaUrl(params.url);
   if (!normalizedUrl) {
     return NextResponse.json(
@@ -16,10 +37,88 @@ async function handleDownload(params: DownloadJobParams) {
     );
   }
 
-  const downloaded = await downloadMediaToTempFile({
-    ...params,
-    url: normalizedUrl,
-  });
+  const platform = detectPlatform(normalizedUrl);
+
+  let downloaded;
+  try {
+    downloaded = await downloadMediaToTempFile({
+      url: normalizedUrl,
+      mode: params.mode,
+      formatSelector: params.formatSelector,
+      ext: params.ext,
+      audioQualityArg: params.audioQualityArg,
+      title: params.title,
+      qualityLabel: params.qualityLabel,
+    });
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Failed to download media.";
+    if (!skipTracking) {
+      await recordTelemetryEvent({
+        type: "download",
+        status: "error",
+        meta,
+        path: "/api/download",
+        url: normalizedUrl,
+        title: params.title,
+        uploader: params.uploader,
+        thumbnail: params.thumbnail,
+        platformId: platform.id,
+        mode: params.mode,
+        qualityLabel: params.qualityLabel,
+        ext: params.ext,
+        durationMs: Date.now() - startedAt,
+        errorMessage: message,
+      }).catch(() => {});
+    }
+    throw err;
+  }
+
+  const actualExt =
+    downloaded.filename.split(".").pop()?.toLowerCase() || params.ext || "mp4";
+  const elapsedMs = Date.now() - startedAt;
+
+  if (!skipTracking) {
+    await Promise.all([
+      recordTelemetryEvent({
+        type: "download",
+        status: "success",
+        meta,
+        path: "/api/download",
+        url: normalizedUrl,
+        title: params.title || downloaded.filename,
+        uploader: params.uploader,
+        thumbnail: params.thumbnail,
+        platformId: platform.id,
+        mode: params.mode,
+        qualityLabel: params.qualityLabel,
+        ext: actualExt,
+        filesize: downloaded.size,
+        durationMs: elapsedMs,
+      }),
+      recordDownloadHistory({
+        meta,
+        url: normalizedUrl,
+        title: params.title || downloaded.filename,
+        uploader: params.uploader,
+        thumbnail: params.thumbnail,
+        mediaDuration: params.mediaDuration,
+        platformId: platform.id,
+        mode: params.mode,
+        formatSelector: params.formatSelector,
+        ext: actualExt,
+        audioQualityArg: params.audioQualityArg,
+        qualityLabel:
+          params.qualityLabel ||
+          (params.mode === "audio"
+            ? actualExt.toUpperCase()
+            : `${actualExt.toUpperCase()} HD`),
+        filename: downloaded.filename,
+        filesize: downloaded.size,
+        durationMs: elapsedMs,
+      }),
+    ]).catch(() => {});
+  }
 
   const nodeStream = fs.createReadStream(downloaded.filePath);
   let cleanedUp = false;
@@ -67,14 +166,23 @@ async function handleDownload(params: DownloadJobParams) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    return await handleDownload({
+    return await handleDownload(req, {
       url: String(body.url || ""),
       mode: body.mode === "audio" ? "audio" : "video",
-      formatSelector: body.formatSelector ? String(body.formatSelector) : undefined,
+      formatSelector: body.formatSelector
+        ? String(body.formatSelector)
+        : undefined,
       ext: body.ext ? String(body.ext) : undefined,
-      audioQualityArg: body.audioQualityArg ? String(body.audioQualityArg) : undefined,
+      audioQualityArg: body.audioQualityArg
+        ? String(body.audioQualityArg)
+        : undefined,
       title: body.title ? String(body.title) : undefined,
+      uploader: typeof body.uploader === "string" ? body.uploader : null,
+      thumbnail: typeof body.thumbnail === "string" ? body.thumbnail : null,
+      mediaDuration:
+        typeof body.mediaDuration === "number" ? body.mediaDuration : null,
       qualityLabel: body.qualityLabel ? String(body.qualityLabel) : undefined,
+      adminDownload: body.adminDownload === true,
     });
   } catch (err: unknown) {
     const message =
@@ -86,7 +194,7 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   try {
     const sp = req.nextUrl.searchParams;
-    return await handleDownload({
+    return await handleDownload(req, {
       url: sp.get("url") || "",
       mode: sp.get("mode") === "audio" ? "audio" : "video",
       formatSelector: sp.get("formatSelector") || undefined,
@@ -94,6 +202,7 @@ export async function GET(req: NextRequest) {
       audioQualityArg: sp.get("audioQualityArg") || undefined,
       title: sp.get("title") || undefined,
       qualityLabel: sp.get("qualityLabel") || undefined,
+      adminDownload: sp.get("adminDownload") === "true",
     });
   } catch (err: unknown) {
     const message =
