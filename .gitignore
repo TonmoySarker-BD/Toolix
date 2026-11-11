@@ -26,6 +26,12 @@ yarn-error.log*
 .env*.local
 .env
 
+# auth cookies (never commit)
+cookies.txt
+*.cookies.txt
+cookies.json
+*.cookies.json
+
 # vercel
 .vercel
 

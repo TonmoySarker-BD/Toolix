@@ -73,4 +73,6 @@ export interface EngineStatus {
   ytDlpPath: string | null;
   ffmpegInstalled: boolean;
   ffmpegPath: string | null;
+  cookiesConfigured?: boolean;
+  authSource?: "file" | "env" | "browser" | null;
 }

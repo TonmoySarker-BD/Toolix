@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "setup:ffmpeg": "node node_modules/ffmpeg-static/install.js"
+    "setup:ffmpeg": "node node_modules/ffmpeg-static/install.js",
+    "setup:cookies": "node scripts/setup-cookies.mjs"
   },
   "dependencies": {
     "clsx": "^2.1.1",
