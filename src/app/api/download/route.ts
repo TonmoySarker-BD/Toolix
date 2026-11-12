@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import { detectPlatform, normalizeMediaUrl } from "@/lib/platforms";
-import { downloadMediaToTempFile, DownloadJobParams } from "@/lib/ytdlp";
+import {
+  downloadMediaToTempFile,
+  DownloadJobParams,
+  extractErrorDebugDetails,
+} from "@/lib/ytdlp";
 import {
   extractVisitorMeta,
   recordDownloadHistory,
@@ -51,9 +55,10 @@ async function handleDownload(
       qualityLabel: params.qualityLabel,
     });
   } catch (err: unknown) {
-    const message =
+    const publicMessage =
       err instanceof Error ? err.message : "Failed to download media.";
     if (!skipTracking) {
+      const debugDetails = extractErrorDebugDetails(err, params.formatSelector);
       await recordTelemetryEvent({
         type: "download",
         status: "error",
@@ -65,10 +70,13 @@ async function handleDownload(
         thumbnail: params.thumbnail,
         platformId: platform.id,
         mode: params.mode,
+        formatSelector: params.formatSelector,
+        audioQualityArg: params.audioQualityArg,
         qualityLabel: params.qualityLabel,
         ext: params.ext,
         durationMs: Date.now() - startedAt,
-        errorMessage: message,
+        errorMessage: debugDetails.rawError || publicMessage,
+        errorDetails: debugDetails,
       }).catch(() => {});
     }
     throw err;
@@ -91,6 +99,8 @@ async function handleDownload(
         thumbnail: params.thumbnail,
         platformId: platform.id,
         mode: params.mode,
+        formatSelector: params.formatSelector,
+        audioQualityArg: params.audioQualityArg,
         qualityLabel: params.qualityLabel,
         ext: actualExt,
         filesize: downloaded.size,

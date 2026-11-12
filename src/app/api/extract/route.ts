@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { detectPlatform, normalizeMediaUrl } from "@/lib/platforms";
-import { extractMediaInfo } from "@/lib/ytdlp";
+import { extractErrorDebugDetails, extractMediaInfo } from "@/lib/ytdlp";
 import { extractVisitorMeta, recordTelemetryEvent } from "@/lib/analytics";
 
 export const runtime = "nodejs";
@@ -40,19 +40,21 @@ export async function POST(req: NextRequest) {
       uploader: info.uploader,
       thumbnail: info.thumbnail,
       platformId: info.platformId,
+      formatSelector: info.videoFormats[0]?.formatSelector,
       qualityLabel: info.maxHeight ? `Max ${info.maxHeight}p` : undefined,
       durationMs: Date.now() - startedAt,
     }).catch(() => {});
 
     return NextResponse.json(info);
   } catch (err: unknown) {
-    const message =
+    const publicMessage =
       err instanceof Error
         ? err.message
         : "Failed to extract media information from the provided URL.";
 
     if (targetUrl) {
       const platform = detectPlatform(targetUrl);
+      const debugDetails = extractErrorDebugDetails(err);
       await recordTelemetryEvent({
         type: "extract",
         status: "error",
@@ -61,10 +63,11 @@ export async function POST(req: NextRequest) {
         url: targetUrl,
         platformId: platform.id,
         durationMs: Date.now() - startedAt,
-        errorMessage: message,
+        errorMessage: debugDetails.rawError || publicMessage,
+        errorDetails: debugDetails,
       }).catch(() => {});
     }
 
-    return NextResponse.json({ error: message }, { status: 422 });
+    return NextResponse.json({ error: publicMessage }, { status: 422 });
   }
 }

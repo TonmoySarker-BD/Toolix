@@ -39,6 +39,10 @@ import {
   VideoFormatOption,
 } from "@/lib/types";
 import { PlatformIcon } from "./PlatformIcons";
+import {
+  getClientTelemetryHeaders,
+  notifyAdminCrmLive,
+} from "./AnalyticsTracker";
 
 const HISTORY_STORAGE_KEY = "toolix_download_history_v1";
 
@@ -164,9 +168,13 @@ export function MediaWorkspace() {
     }, 3500);
 
     try {
+      const clientHeaders = await getClientTelemetryHeaders();
       const response = await fetch("/api/extract", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...clientHeaders,
+        },
         body: JSON.stringify({ url: targetUrl }),
       });
 
@@ -207,6 +215,7 @@ export function MediaWorkspace() {
       clearTimeout(stageTimer1);
       clearTimeout(stageTimer2);
       setLoading(false);
+      notifyAdminCrmLive();
     }
   };
 
@@ -255,9 +264,13 @@ export function MediaWorkspace() {
     );
 
     try {
+      const clientHeaders = await getClientTelemetryHeaders();
       const response = await fetch("/api/download", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...clientHeaders,
+        },
         body: JSON.stringify({
           url: mediaInfo.url,
           mode,
@@ -370,6 +383,7 @@ export function MediaWorkspace() {
     } finally {
       setDownloadingId(null);
       setDownloadPhase("");
+      notifyAdminCrmLive();
     }
   };
 

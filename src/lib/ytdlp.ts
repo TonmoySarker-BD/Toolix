@@ -16,6 +16,7 @@ import {
   VideoFormatOption,
 } from "./types";
 import {
+  type ErrorDebugDetails,
   getDynamicAdminSettings,
   invalidateDynamicSettingsCache,
   saveDynamicAdminSettings,
@@ -291,6 +292,7 @@ export function inspectCookiesHealth(text: string): CookieHealthSummary {
 
 interface PreparedAuthArgs {
   args: string[];
+  source: string;
   finish: (opts?: { succeeded?: boolean; stderr?: string }) => Promise<void>;
 }
 
@@ -315,6 +317,7 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
 
   let rawCookiesText = dynamicSettings.cookiesText?.trim() || "";
   let fromAdminDb = Boolean(rawCookiesText);
+  let authSource = fromAdminDb ? "admin-db" : "none";
 
   if (!rawCookiesText) {
     for (const candidate of getDefaultCookieFileCandidates()) {
@@ -323,6 +326,7 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
           rawCookiesText = await fs.promises.readFile(candidate, "utf8");
           if (rawCookiesText.trim()) {
             fromAdminDb = false;
+            authSource = "file";
             break;
           }
         }
@@ -335,6 +339,7 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
   if (!rawCookiesText && process.env.YTDLP_COOKIES?.trim()) {
     rawCookiesText = process.env.YTDLP_COOKIES.trim();
     fromAdminDb = false;
+    authSource = "env-text";
   }
 
   if (!rawCookiesText && process.env.YTDLP_COOKIES_BASE64?.trim()) {
@@ -344,6 +349,7 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
         "base64"
       ).toString("utf8");
       fromAdminDb = false;
+      authSource = "env-base64";
     } catch {
       throw new Error(
         "Failed to decode YTDLP_COOKIES_BASE64 environment variable."
@@ -365,6 +371,7 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
 
       return {
         args: [...extraArgs, "--cookies", cookieFilePath],
+        source: authSource,
         finish: async (opts) => {
           try {
             // If yt-dlp refreshed session cookies (e.g. SIDCC) during a valid authenticated run, sync back to MongoDB
@@ -413,13 +420,87 @@ async function prepareYtDlpAuthArgs(): Promise<PreparedAuthArgs> {
     }
     return {
       args: [...extraArgs, "--cookies-from-browser", browserSpec],
+      source: `browser:${browserSpec}`,
       finish: async () => {},
     };
   }
 
   return {
     args: extraArgs,
+    source: "none",
     finish: async () => {},
+  };
+}
+
+export class YtDlpExecutionError extends Error {
+  public readonly details: ErrorDebugDetails;
+
+  constructor(userFacingMessage: string, details: ErrorDebugDetails) {
+    super(userFacingMessage);
+    this.name = "YtDlpExecutionError";
+    this.details = details;
+  }
+}
+
+export function classifyYtDlpErrorCode(rawError: string, stderr = ""): string {
+  const combined = `${rawError}\n${stderr}`;
+  if (/cookies are no longer valid/i.test(combined)) return "COOKIES_ROTATED";
+  if (/HTTP Error 403|403:?\s*Forbidden/i.test(combined)) return "HTTP_403_FORBIDDEN";
+  if (/not a bot|sign in to confirm/i.test(combined)) return "BOT_CHECK_AUTH";
+  if (/private video|login required|members-only|age-restricted|sign in/i.test(combined))
+    return "AUTH_OR_PRIVATE_MEDIA";
+  if (/HTTP Error 429|Too Many Requests/i.test(combined)) return "RATE_LIMITED_429";
+  if (/Requested format is not available|no video formats/i.test(combined))
+    return "FORMAT_UNAVAILABLE";
+  if (/ffmpeg|Postprocessing|Conversion failed/i.test(combined))
+    return "FFMPEG_MUX_ERROR";
+  if (/timed out|timeout/i.test(combined)) return "EXECUTION_TIMEOUT";
+  if (/Unsupported URL|is not a valid URL/i.test(combined))
+    return "UNSUPPORTED_URL";
+  if (/Video unavailable|removed|deleted|does not exist/i.test(combined))
+    return "MEDIA_UNAVAILABLE";
+  return "EXTRACTOR_ERROR";
+}
+
+function sanitizeArgsForLog(args: string[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (token === "--cookies") {
+      out.push("--cookies", "[cookies.txt]");
+      i += 1;
+    } else if (token === "--proxy") {
+      out.push("--proxy", "[redacted-proxy]");
+      i += 1;
+    } else if (token === "--ffmpeg-location") {
+      out.push("--ffmpeg-location", "[ffmpeg]");
+      i += 1;
+    } else if (token === "-o") {
+      out.push("-o", "[temp-media]");
+      i += 1;
+    } else {
+      out.push(token);
+    }
+  }
+  return out.join(" ");
+}
+
+export function extractErrorDebugDetails(
+  err: unknown,
+  fallbackSelector?: string
+): ErrorDebugDetails {
+  if (err instanceof YtDlpExecutionError) {
+    return err.details;
+  }
+  const rawError =
+    err instanceof Error ? err.message : "Unknown media execution error";
+  return {
+    errorCode: classifyYtDlpErrorCode(rawError),
+    rawError,
+    formatSelector: fallbackSelector,
+    ytDlpVersion: cachedYtDlpVersion || undefined,
+    ffmpegReady: Boolean(getFfmpegPath()),
+    runtimeEnv: IS_VERCEL ? "vercel" : "local",
   };
 }
 
@@ -1059,7 +1140,7 @@ function parseYtDlpWarnings(stderr: string): string[] {
 async function runExtractionCore(
   url: string,
   includeWarnings: boolean
-): Promise<{ info: ExtractedMediaInfo; stderr: string }> {
+): Promise<{ info: ExtractedMediaInfo; stderr: string; authSource: string; commandArgs: string }> {
   const [ytDlpBin, ffmpegPath, auth] = await Promise.all([
     ensureYtDlpBinary(),
     ensureFfmpegBinary(),
@@ -1068,7 +1149,7 @@ async function runExtractionCore(
 
   const args = [
     "--dump-single-json",
-    ...(includeWarnings ? [] : ["--no-warnings"]),
+    ...(includeWarnings ? [] : []),
     "--no-playlist",
     "--no-check-certificates",
     "--geo-bypass",
@@ -1080,6 +1161,7 @@ async function runExtractionCore(
   }
 
   args.push("--", url);
+  const commandArgs = sanitizeArgsForLog(args);
 
   let rawJson = "";
   let capturedStderr = "";
@@ -1098,7 +1180,17 @@ async function runExtractionCore(
       const timeout = setTimeout(() => {
         proc.kill();
         capturedStderr = stderr;
-        reject(new Error("Media extraction timed out after 45 seconds."));
+        const tErr = new Error("Media extraction timed out after 45 seconds.") as Error & {
+          stderr?: string;
+          authSource?: string;
+          commandArgs?: string;
+          ffmpegReady?: boolean;
+        };
+        tErr.stderr = stderr;
+        tErr.authSource = auth.source;
+        tErr.commandArgs = commandArgs;
+        tErr.ffmpegReady = Boolean(ffmpegPath);
+        reject(tErr);
       }, 45000);
 
       proc.stdout.on("data", (chunk) => {
@@ -1112,7 +1204,17 @@ async function runExtractionCore(
       proc.on("error", (err) => {
         clearTimeout(timeout);
         capturedStderr = stderr;
-        reject(new Error(`Failed to execute yt-dlp: ${err.message}`));
+        const sErr = new Error(`Failed to execute yt-dlp: ${err.message}`) as Error & {
+          stderr?: string;
+          authSource?: string;
+          commandArgs?: string;
+          ffmpegReady?: boolean;
+        };
+        sErr.stderr = stderr;
+        sErr.authSource = auth.source;
+        sErr.commandArgs = commandArgs;
+        sErr.ffmpegReady = Boolean(ffmpegPath);
+        reject(sErr);
       });
 
       proc.on("close", (code) => {
@@ -1129,8 +1231,16 @@ async function runExtractionCore(
               ?.replace(/^ERROR:\s*(\[[^\]]+\]\s*[^:]+:\s*)?/, "") ||
             stderr.trim() ||
             `yt-dlp exited with code ${code}`;
-          const errObj = new Error(cleanErr) as Error & { stderr?: string };
+          const errObj = new Error(cleanErr) as Error & {
+            stderr?: string;
+            authSource?: string;
+            commandArgs?: string;
+            ffmpegReady?: boolean;
+          };
           errObj.stderr = stderr;
+          errObj.authSource = auth.source;
+          errObj.commandArgs = commandArgs;
+          errObj.ffmpegReady = Boolean(ffmpegPath);
           reject(errObj);
         }
       });
@@ -1188,6 +1298,8 @@ async function runExtractionCore(
 
   return {
     stderr: capturedStderr,
+    authSource: auth.source,
+    commandArgs,
     info: {
       id: parsed.id || crypto.randomUUID(),
       url,
@@ -1214,11 +1326,30 @@ async function runExtractionCore(
 
 export async function extractMediaInfo(url: string): Promise<ExtractedMediaInfo> {
   try {
-    const { info } = await runExtractionCore(url, false);
+    const { info } = await runExtractionCore(url, true);
     return info;
   } catch (err: unknown) {
     const rawMsg = err instanceof Error ? err.message : "Failed to extract media.";
-    throw new Error(formatUserFacingYtDlpError(rawMsg));
+    const rich = err as {
+      stderr?: string;
+      authSource?: string;
+      commandArgs?: string;
+      ffmpegReady?: boolean;
+    };
+    const stderr = typeof rich?.stderr === "string" ? rich.stderr : "";
+    const warnings = parseYtDlpWarnings(stderr);
+    throw new YtDlpExecutionError(formatUserFacingYtDlpError(rawMsg), {
+      errorCode: classifyYtDlpErrorCode(rawMsg, stderr),
+      rawError: rawMsg,
+      stderr: stderr || undefined,
+      warnings: warnings.length > 0 ? warnings : undefined,
+      commandArgs: rich?.commandArgs,
+      authSource: rich?.authSource,
+      cookiesRotated: /cookies are no longer valid/i.test(stderr),
+      ytDlpVersion: cachedYtDlpVersion || undefined,
+      ffmpegReady: rich?.ffmpegReady ?? Boolean(getFfmpegPath()),
+      runtimeEnv: IS_VERCEL ? "vercel" : "local",
+    });
   }
 }
 
@@ -1311,7 +1442,6 @@ export async function downloadMediaToTempFile(
     const buildDownloadArgs = (selectorOverride?: string): string[] => {
       const a: string[] = [
         "--no-playlist",
-        "--no-warnings",
         "--no-check-certificates",
         "--geo-bypass",
         "--no-part",
@@ -1412,10 +1542,14 @@ export async function downloadMediaToTempFile(
 
     let dlSucceeded = false;
     let dlStderr = "";
+    const initialArgs = buildDownloadArgs();
+    const initialSelectorIdx = initialArgs.indexOf("-f");
+    const activeSelector =
+      initialSelectorIdx >= 0 ? initialArgs[initialSelectorIdx + 1] : params.formatSelector;
 
     try {
       try {
-        const res = await runYtDlpDownload(buildDownloadArgs());
+        const res = await runYtDlpDownload(initialArgs);
         dlSucceeded = true;
         dlStderr = res.stderr;
       } catch (firstErr: unknown) {
@@ -1429,10 +1563,14 @@ export async function downloadMediaToTempFile(
             ? firstErr.stderr
             : rawMsg;
 
-        const selectorAlreadyHlsFirst = Boolean(
-          params.formatSelector?.trim().startsWith("bestvideo[") &&
-            params.formatSelector?.split("/")[0]?.includes("m3u8")
-        ) || Boolean(params.formatSelector?.trim().startsWith("bestaudio[protocol^=m3u8]"));
+        const selectorAlreadyHlsFirst =
+          Boolean(
+            params.formatSelector?.trim().startsWith("bestvideo[") &&
+              params.formatSelector?.split("/")[0]?.includes("m3u8")
+          ) ||
+          Boolean(
+            params.formatSelector?.trim().startsWith("bestaudio[protocol^=m3u8]")
+          );
 
         // Automatic HLS m3u8 retry if YouTube rejected DASH stream with 403 Forbidden (e.g. GVS PO-Token on 4K or old history entry)
         if (
@@ -1456,19 +1594,53 @@ export async function downloadMediaToTempFile(
               ? `bestvideo[height<=${heightCap}][protocol^=m3u8]+bestaudio[protocol^=m3u8]/best[height<=${heightCap}][protocol^=m3u8]/best[protocol^=m3u8]`
               : "bestvideo[protocol^=m3u8]+bestaudio[protocol^=m3u8]/best[protocol^=m3u8]";
 
+          const retryArgs = buildDownloadArgs(fallbackSelector);
           try {
-            const retryRes = await runYtDlpDownload(
-              buildDownloadArgs(fallbackSelector)
-            );
+            const retryRes = await runYtDlpDownload(retryArgs);
             dlSucceeded = true;
             dlStderr = retryRes.stderr;
           } catch (retryErr: unknown) {
             const retryMsg =
               retryErr instanceof Error ? retryErr.message : rawMsg;
-            throw new Error(formatUserFacingYtDlpError(retryMsg));
+            const retryStderr =
+              retryErr &&
+              typeof retryErr === "object" &&
+              "stderr" in retryErr &&
+              typeof retryErr.stderr === "string"
+                ? `${dlStderr}\n--- [HLS Fallback Retry] ---\n${retryErr.stderr}`
+                : dlStderr;
+            const warnings = parseYtDlpWarnings(retryStderr);
+            throw new YtDlpExecutionError(formatUserFacingYtDlpError(retryMsg), {
+              errorCode: classifyYtDlpErrorCode(retryMsg, retryStderr),
+              rawError: retryMsg,
+              stderr: retryStderr || undefined,
+              warnings: warnings.length > 0 ? warnings : undefined,
+              formatSelector: fallbackSelector,
+              commandArgs: sanitizeArgsForLog(retryArgs),
+              authSource: auth.source,
+              cookiesRotated: /cookies are no longer valid/i.test(retryStderr),
+              retriedHls: true,
+              ytDlpVersion: cachedYtDlpVersion || undefined,
+              ffmpegReady: Boolean(ffmpegPath),
+              runtimeEnv: IS_VERCEL ? "vercel" : "local",
+            });
           }
         } else {
-          throw new Error(formatUserFacingYtDlpError(rawMsg));
+          const warnings = parseYtDlpWarnings(dlStderr);
+          throw new YtDlpExecutionError(formatUserFacingYtDlpError(rawMsg), {
+            errorCode: classifyYtDlpErrorCode(rawMsg, dlStderr),
+            rawError: rawMsg,
+            stderr: dlStderr || undefined,
+            warnings: warnings.length > 0 ? warnings : undefined,
+            formatSelector: activeSelector,
+            commandArgs: sanitizeArgsForLog(initialArgs),
+            authSource: auth.source,
+            cookiesRotated: /cookies are no longer valid/i.test(dlStderr),
+            retriedHls: false,
+            ytDlpVersion: cachedYtDlpVersion || undefined,
+            ffmpegReady: Boolean(ffmpegPath),
+            runtimeEnv: IS_VERCEL ? "vercel" : "local",
+          });
         }
       }
     } finally {
