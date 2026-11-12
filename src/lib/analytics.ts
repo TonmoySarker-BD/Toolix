@@ -1234,52 +1234,111 @@ function toCleanDownloadItem(doc: DownloadHistoryDoc): CleanDownloadItem {
   });
 }
 
-// Group consecutive events from the same visitor within 30 minutes into unified User Activity Sessions
+// Group single-file user journeys (Visit -> Extract -> Download) while splitting multiple extracted/downloaded files into separate rows
 function buildUserActivitySessions(
   eventsDesc: CleanActivityItem[]
 ): UserActivitySession[] {
   const sessions: UserActivitySession[] = [];
-  const activeByVisitor = new Map<string, UserActivitySession>();
+  const openByVisitor = new Map<string, UserActivitySession>();
+  const visitorCtx = new Map<
+    string,
+    {
+      ipv4?: string;
+      ipv6?: string;
+      timezone?: string;
+      language?: string;
+      screen?: string;
+      network?: string;
+      referrer?: string;
+      referrerUrl?: string;
+      lastSeenAt: number;
+    }
+  >();
 
-  // Iterate newest -> oldest so sessions naturally stay ordered by latestAt DESC
-  for (const ev of eventsDesc) {
+  // Walk chronologically (oldest -> newest) so each file download completes and seals its own row
+  const eventsAsc = [...eventsDesc].reverse();
+
+  for (const ev of eventsAsc) {
     const key = ev.visitorHash || `${ev.ip}:${ev.device}:${ev.browser}`;
-    const existing = activeByVisitor.get(key);
 
-    // Because we iterate descending in time, existing.startedAt is the earliest timestamp seen so far in that cluster
-    if (existing && existing.startedAt - ev.timestamp <= SESSION_GROUP_GAP_MS) {
-      existing.startedAt = Math.min(existing.startedAt, ev.timestamp);
-      existing.steps.push(ev);
-      existing.counts.total += 1;
-      if (ev.type === "visit") existing.counts.visits += 1;
-      if (ev.type === "extract") existing.counts.extracts += 1;
-      if (ev.type === "download") existing.counts.downloads += 1;
+    let ctx = visitorCtx.get(key);
+    if (!ctx || ev.timestamp - ctx.lastSeenAt > SESSION_GROUP_GAP_MS) {
+      ctx = { lastSeenAt: ev.timestamp };
+      visitorCtx.set(key, ctx);
+    } else {
+      ctx.lastSeenAt = ev.timestamp;
+    }
+    if (ev.ipv4) ctx.ipv4 = ev.ipv4;
+    if (ev.ipv6) ctx.ipv6 = ev.ipv6;
+    if (ev.timezone) ctx.timezone = ev.timezone;
+    if (ev.language) ctx.language = ev.language;
+    if (ev.screen) ctx.screen = ev.screen;
+    if (ev.network) ctx.network = ev.network;
+    if (ev.referrer) ctx.referrer = ev.referrer;
+    if (ev.referrerUrl) ctx.referrerUrl = ev.referrerUrl;
+
+    let open = openByVisitor.get(key);
+    if (open && ev.timestamp - open.latestAt > SESSION_GROUP_GAP_MS) {
+      openByVisitor.delete(key);
+      open = undefined;
+    }
+
+    let canAttach = false;
+    if (open && !open.hasError) {
+      if (ev.type === "visit") {
+        // Only merge consecutive idle page visits before any media extraction or download
+        canAttach = open.counts.extracts === 0 && open.counts.downloads === 0;
+      } else if (ev.type === "extract") {
+        // Attach the first extraction to its preceding visit; any subsequent extraction starts a new file row
+        canAttach = open.counts.extracts === 0 && open.counts.downloads === 0;
+      } else if (ev.type === "download") {
+        // At most 1 file download per row; a 2nd download (same or different URL) always gets its own row
+        const sameUrl =
+          !open.primaryMedia?.url ||
+          !ev.url ||
+          open.primaryMedia.url === ev.url;
+        canAttach = open.counts.downloads === 0 && sameUrl;
+      }
+    }
+
+    if (open && canAttach) {
+      open.sessionId = ev.id;
+      open.latestAt = Math.max(open.latestAt, ev.timestamp);
+      open.steps.unshift(ev); // Keep newest step first inside expanded view
+      open.counts.total += 1;
+      if (ev.type === "visit") open.counts.visits += 1;
+      if (ev.type === "extract") open.counts.extracts += 1;
+      if (ev.type === "download") open.counts.downloads += 1;
+
       if (ev.status === "error") {
-        existing.counts.errors += 1;
-        existing.hasError = true;
-        existing.overallStatus = "error";
-        if (!existing.latestError) {
-          existing.latestError =
-            ev.errorDetails?.rawError || ev.errorMessage || "Action failed";
-          existing.latestErrorEventId = ev.id;
-        }
+        open.counts.errors += 1;
+        open.hasError = true;
+        open.overallStatus = "error";
+        open.latestError =
+          ev.errorDetails?.rawError || ev.errorMessage || "Action failed";
+        open.latestErrorEventId = ev.id;
       }
 
-      if (!existing.ipv4 && ev.ipv4) existing.ipv4 = ev.ipv4;
-      if (!existing.ipv6 && ev.ipv6) existing.ipv6 = ev.ipv6;
-      if (!existing.timezone && ev.timezone) existing.timezone = ev.timezone;
-      if (!existing.screen && ev.screen) existing.screen = ev.screen;
-      if (!existing.language && ev.language) existing.language = ev.language;
-      if (!existing.network && ev.network) existing.network = ev.network;
+      if (ev.ipv4 || ctx.ipv4) open.ipv4 = ev.ipv4 || open.ipv4 || ctx.ipv4;
+      if (ev.ipv6 || ctx.ipv6) open.ipv6 = ev.ipv6 || open.ipv6 || ctx.ipv6;
+      if (ev.timezone || ctx.timezone)
+        open.timezone = ev.timezone || open.timezone || ctx.timezone;
+      if (ev.language || ctx.language)
+        open.language = ev.language || open.language || ctx.language;
+      if (ev.screen || ctx.screen)
+        open.screen = ev.screen || open.screen || ctx.screen;
+      if (ev.network || ctx.network)
+        open.network = ev.network || open.network || ctx.network;
+
       if (ev.type === "visit") {
-        existing.entryPath = ev.path || existing.entryPath;
-        existing.referrer = ev.referrer || existing.referrer;
-        existing.referrerUrl = ev.referrerUrl || existing.referrerUrl;
+        open.entryPath = ev.path || open.entryPath;
+        open.referrer = ev.referrer || open.referrer;
+        open.referrerUrl = ev.referrerUrl || open.referrerUrl;
       }
 
       if (ev.url) {
-        if (!existing.primaryMedia) {
-          existing.primaryMedia = stripEmpty({
+        if (!open.primaryMedia) {
+          open.primaryMedia = stripEmpty({
             url: ev.url,
             title: ev.title,
             uploader: ev.uploader,
@@ -1294,17 +1353,29 @@ function buildUserActivitySessions(
             durationMs: ev.durationMs,
           });
         } else {
-          if (!existing.primaryMedia.title && ev.title)
-            existing.primaryMedia.title = ev.title;
-          if (!existing.primaryMedia.thumbnail && ev.thumbnail)
-            existing.primaryMedia.thumbnail = ev.thumbnail;
-          if (!existing.primaryMedia.uploader && ev.uploader)
-            existing.primaryMedia.uploader = ev.uploader;
-          if (!existing.primaryMedia.qualityLabel && ev.qualityLabel)
-            existing.primaryMedia.qualityLabel = ev.qualityLabel;
-          if (!existing.primaryMedia.filesize && ev.filesize)
-            existing.primaryMedia.filesize = ev.filesize;
+          // Newer event (e.g. actual file download) overrides format/quality/size/latency while preserving title/thumbnail
+          open.primaryMedia = stripEmpty({
+            url: ev.url || open.primaryMedia.url,
+            title: ev.title || open.primaryMedia.title,
+            uploader: ev.uploader || open.primaryMedia.uploader,
+            thumbnail: ev.thumbnail || open.primaryMedia.thumbnail,
+            platformId: ev.platformId || open.primaryMedia.platformId,
+            mode: ev.mode || open.primaryMedia.mode,
+            formatSelector:
+              ev.formatSelector || open.primaryMedia.formatSelector,
+            audioQualityArg:
+              ev.audioQualityArg || open.primaryMedia.audioQualityArg,
+            qualityLabel: ev.qualityLabel || open.primaryMedia.qualityLabel,
+            ext: ev.ext || open.primaryMedia.ext,
+            filesize: ev.filesize ?? open.primaryMedia.filesize,
+            durationMs: ev.durationMs ?? open.primaryMedia.durationMs,
+          });
         }
+      }
+
+      // Seal row once a download occurs or an error happens so next file action creates a new row
+      if (open.counts.downloads >= 1 || open.hasError) {
+        openByVisitor.delete(key);
       }
     } else {
       const isErr = ev.status === "error";
@@ -1314,20 +1385,20 @@ function buildUserActivitySessions(
         latestAt: ev.timestamp,
         visitorHash: key,
         ip: ev.ip,
-        ipv4: ev.ipv4,
-        ipv6: ev.ipv6,
+        ipv4: ev.ipv4 || ctx.ipv4,
+        ipv6: ev.ipv6 || ctx.ipv6,
         country: ev.country,
         region: ev.region,
         city: ev.city,
-        timezone: ev.timezone,
-        language: ev.language,
-        screen: ev.screen,
-        network: ev.network,
+        timezone: ev.timezone || ctx.timezone,
+        language: ev.language || ctx.language,
+        screen: ev.screen || ctx.screen,
+        network: ev.network || ctx.network,
         device: ev.device,
         browser: ev.browser,
         os: ev.os,
-        referrer: ev.referrer,
-        referrerUrl: ev.referrerUrl,
+        referrer: ev.referrer || ctx.referrer,
+        referrerUrl: ev.referrerUrl || ctx.referrerUrl,
         entryPath: ev.type === "visit" ? ev.path || "/" : undefined,
         overallStatus: isErr ? "error" : "success",
         hasError: isErr,
@@ -1362,10 +1433,16 @@ function buildUserActivitySessions(
       });
 
       sessions.push(newSession);
-      activeByVisitor.set(key, newSession);
+
+      if (ev.type === "download" || isErr) {
+        openByVisitor.delete(key);
+      } else {
+        openByVisitor.set(key, newSession);
+      }
     }
   }
 
+  sessions.sort((a, b) => b.latestAt - a.latestAt);
   return sessions;
 }
 

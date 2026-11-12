@@ -868,10 +868,19 @@ export default function AdminActivityPage() {
                                   </a>
                                   <ExternalLink className="h-3 w-3 shrink-0 text-slate-500" />
 
-                                  {/* Inline Quality & Size Pills */}
-                                  {media.qualityLabel && (
+                                  {/* Inline Format, Quality & Size Pills */}
+                                  {(media.ext || media.qualityLabel) && (
                                     <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                                      {media.qualityLabel}
+                                      {media.ext &&
+                                      !media.qualityLabel
+                                        ?.toUpperCase()
+                                        .includes(media.ext.toUpperCase())
+                                        ? `${media.ext.toUpperCase()}${
+                                            media.qualityLabel
+                                              ? ` · ${media.qualityLabel}`
+                                              : ""
+                                          }`
+                                        : media.qualityLabel}
                                     </span>
                                   )}
                                   {media.filesize ? (
