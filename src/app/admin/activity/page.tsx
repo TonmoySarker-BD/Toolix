@@ -42,21 +42,14 @@ import {
   formatShortDateTime,
   useAdminContext,
 } from "@/components/admin/AdminContext";
+import {
+  AdminDownloadDrawer,
+  type AdminDrawerMediaTarget,
+} from "@/components/admin/AdminDownloadDrawer";
 
 const PAGE_SIZE = 20;
 
 type ActiveTabMode = "sessions" | "raw" | "downloads";
-
-interface DownloadTarget {
-  id: string;
-  url: string;
-  title?: string;
-  mode?: "video" | "audio";
-  formatSelector?: string;
-  ext?: string;
-  audioQualityArg?: string;
-  qualityLabel?: string;
-}
 
 export default function AdminActivityPage() {
   const { days, syncTick, markSynced, triggerSync } = useAdminContext();
@@ -76,11 +69,8 @@ export default function AdminActivityPage() {
   const [data, setData] = useState<AdminActivityPayload | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
-  const [downloadBanner, setDownloadBanner] = useState<{
-    ok: boolean;
-    text: string;
-  } | null>(null);
+  const [drawerTarget, setDrawerTarget] =
+    useState<AdminDrawerMediaTarget | null>(null);
 
   const section = tabMode === "downloads" ? "downloads" : "stream";
   const groupMode = tabMode === "raw" ? "raw" : "sessions";
@@ -171,92 +161,6 @@ export default function AdminActivityPage() {
       { method: "DELETE" }
     ).catch(() => {});
     triggerSync();
-  };
-
-  const handleDirectDownload = async (
-    target: DownloadTarget,
-    overrideMode?: "video" | "audio"
-  ) => {
-    const targetMode = overrideMode || target.mode || "video";
-    const key = `${target.id}:${targetMode}`;
-    if (downloadingKey) return;
-
-    setDownloadingKey(key);
-    setDownloadBanner(null);
-
-    try {
-      const useStoredFormat =
-        !overrideMode || overrideMode === (target.mode || "video");
-      const res = await fetch("/api/download", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url: target.url,
-          mode: targetMode,
-          formatSelector: useStoredFormat ? target.formatSelector : undefined,
-          ext: useStoredFormat
-            ? target.ext || (targetMode === "audio" ? "mp3" : "mp4")
-            : targetMode === "audio"
-            ? "mp3"
-            : "mp4",
-          audioQualityArg:
-            targetMode === "audio" ? target.audioQualityArg || "0" : undefined,
-          title: target.title || "toolix-media",
-          qualityLabel: useStoredFormat
-            ? target.qualityLabel
-            : targetMode === "audio"
-            ? "MP3 320k"
-            : "HD MP4",
-          adminDownload: true,
-        }),
-      });
-
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson?.error || `Download failed (${res.status})`);
-      }
-
-      const disposition = res.headers.get("Content-Disposition") || "";
-      let filename = `${(target.title || "toolix-media").slice(0, 60)}.${
-        targetMode === "audio" ? "mp3" : "mp4"
-      }`;
-      const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
-      const asciiMatch = disposition.match(/filename="([^"]+)"/i);
-      if (utf8Match?.[1]) {
-        try {
-          filename = decodeURIComponent(utf8Match[1]);
-        } catch {
-          // keep fallback
-        }
-      } else if (asciiMatch?.[1]) {
-        filename = asciiMatch[1];
-      }
-
-      const blob = await res.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = blobUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(blobUrl);
-
-      setDownloadBanner({
-        ok: true,
-        text: `Downloaded "${filename}" (${formatBytes(blob.size)})`,
-      });
-    } catch (err: unknown) {
-      setDownloadBanner({
-        ok: false,
-        text:
-          err instanceof Error
-            ? err.message
-            : "Failed to download media from source.",
-      });
-    } finally {
-      setDownloadingKey(null);
-    }
   };
 
   const handleExportCsv = () => {
@@ -743,26 +647,6 @@ export default function AdminActivityPage() {
         </div>
       </div>
 
-      {/* Download Feedback Banner */}
-      {downloadBanner && (
-        <div
-          className={`flex items-center justify-between rounded-xl border px-4 py-2.5 text-xs ${
-            downloadBanner.ok
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-              : "border-rose-500/30 bg-rose-500/10 text-rose-200"
-          }`}
-        >
-          <span>{downloadBanner.text}</span>
-          <button
-            type="button"
-            onClick={() => setDownloadBanner(null)}
-            className="ml-4 text-slate-400 hover:text-white"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
       {/* Main Zero-Horizontal-Scroll Table */}
       {loading && !data ? (
         <div className="flex h-64 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0c0e16] text-sm text-slate-400">
@@ -785,7 +669,7 @@ export default function AdminActivityPage() {
                     <th className="w-[235px] px-3 py-3">Journey &amp; Status</th>
                     <th className="w-[235px] px-3 py-3">Visitor &amp; IP</th>
                     <th className="px-3 py-3">Media / Activity Details</th>
-                    <th className="w-[144px] px-4 py-3 text-right">Actions</th>
+                    <th className="w-[138px] px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">
@@ -797,11 +681,6 @@ export default function AdminActivityPage() {
                     const pCfg = media?.platformId
                       ? PLATFORMS[media.platformId] || PLATFORMS.universal
                       : null;
-
-                    const dlVideoBusy =
-                      downloadingKey === `${session.sessionId}:video`;
-                    const dlAudioBusy =
-                      downloadingKey === `${session.sessionId}:audio`;
 
                     return (
                       <React.Fragment key={session.sessionId}>
@@ -930,65 +809,28 @@ export default function AdminActivityPage() {
                             )}
                           </td>
 
-                          {/* 5. Always-Visible Right Actions */}
+                          {/* 5. Single Download Drawer Button + Delete */}
                           <td className="px-4 py-3 text-right align-top">
-                            <div className="inline-flex items-center justify-end gap-1">
+                            <div className="inline-flex items-center justify-end gap-1.5">
                               {media?.url && (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={Boolean(downloadingKey)}
-                                    onClick={() =>
-                                      handleDirectDownload(
-                                        {
-                                          id: session.sessionId,
-                                          url: media.url,
-                                          title: media.title,
-                                          mode: media.mode || "video",
-                                          formatSelector: media.formatSelector,
-                                          ext: media.ext,
-                                          audioQualityArg: media.audioQualityArg,
-                                          qualityLabel: media.qualityLabel,
-                                        },
-                                        "video"
-                                      )
-                                    }
-                                    title="Download Video (MP4)"
-                                    className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/15 px-2 py-1 text-[11px] font-semibold text-indigo-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/25 hover:text-white disabled:opacity-50"
-                                  >
-                                    {dlVideoBusy ? (
-                                      <Loader2 className="h-3 w-3 animate-spin" />
-                                    ) : (
-                                      <Download className="h-3 w-3" />
-                                    )}
-                                    MP4
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    disabled={Boolean(downloadingKey)}
-                                    onClick={() =>
-                                      handleDirectDownload(
-                                        {
-                                          id: session.sessionId,
-                                          url: media.url,
-                                          title: media.title,
-                                          mode: "audio",
-                                          ext: "mp3",
-                                        },
-                                        "audio"
-                                      )
-                                    }
-                                    title="Download Audio (MP3)"
-                                    className="rounded-md border border-white/[0.08] bg-white/[0.03] p-1.5 text-slate-300 transition hover:border-white/20 hover:text-white disabled:opacity-50"
-                                  >
-                                    {dlAudioBusy ? (
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    ) : (
-                                      <Headphones className="h-3.5 w-3.5" />
-                                    )}
-                                  </button>
-                                </>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDrawerTarget({
+                                      url: media.url,
+                                      title: media.title,
+                                      uploader: media.uploader,
+                                      thumbnail: media.thumbnail,
+                                      platformId: media.platformId,
+                                      preferredMode: media.mode,
+                                    })
+                                  }
+                                  title="Open Download Menu"
+                                  className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/25 hover:text-white"
+                                >
+                                  <Download className="h-3 w-3" />
+                                  <span>Download</span>
+                                </button>
                               )}
 
                               <button
@@ -1003,101 +845,58 @@ export default function AdminActivityPage() {
                           </td>
                         </tr>
 
-                        {/* Expanded Sub-Steps */}
+                        {/* Expanded Sub-Steps (Status-only trail, no right action buttons) */}
                         {isExpanded &&
-                          session.steps.map((step) => {
-                            const stepDlBusy =
-                              downloadingKey === `${step.id}:video` ||
-                              downloadingKey === `${step.id}:audio`;
-                            return (
-                              <tr
-                                key={step.id}
-                                className="bg-[#080a11] text-[11px] text-slate-300"
+                          session.steps.map((step) => (
+                            <tr
+                              key={step.id}
+                              className="bg-[#080a11] text-[11px] text-slate-300"
+                            >
+                              <td className="py-2 pl-7 pr-3 font-mono text-[10px] text-slate-500">
+                                ↳{" "}
+                                {new Date(step.timestamp).toLocaleTimeString(
+                                  [],
+                                  {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                    second: "2-digit",
+                                  }
+                                )}
+                              </td>
+                              <td className="px-3 py-2">
+                                {renderSingleEventStatus(step)}
+                              </td>
+                              <td className="truncate px-3 py-2 font-mono text-[10px] text-slate-500">
+                                {step.qualityLabel || step.path || "/"}
+                                {typeof step.durationMs === "number"
+                                  ? ` · ${(step.durationMs / 1000).toFixed(1)}s`
+                                  : ""}
+                              </td>
+                              <td
+                                colSpan={2}
+                                className="min-w-0 truncate px-3 py-2 pr-4"
                               >
-                                <td className="py-2 pl-7 pr-3 font-mono text-[10px] text-slate-500">
-                                  ↳{" "}
-                                  {new Date(step.timestamp).toLocaleTimeString(
-                                    [],
-                                    {
-                                      hour: "2-digit",
-                                      minute: "2-digit",
-                                      second: "2-digit",
-                                    }
-                                  )}
-                                </td>
-                                <td className="px-3 py-2">
-                                  {renderSingleEventStatus(step)}
-                                </td>
-                                <td className="truncate px-3 py-2 font-mono text-[10px] text-slate-500">
-                                  {step.qualityLabel || step.path || "/"}
-                                  {typeof step.durationMs === "number"
-                                    ? ` · ${(step.durationMs / 1000).toFixed(
-                                        1
-                                      )}s`
-                                    : ""}
-                                </td>
-                                <td className="min-w-0 truncate px-3 py-2">
-                                  {step.status === "error" ? (
-                                    <span className="font-mono text-rose-300">
-                                      {step.errorDetails?.rawError ||
-                                        step.errorMessage ||
-                                        "Action failed"}
-                                    </span>
-                                  ) : step.url ? (
-                                    <span className="truncate text-slate-300">
-                                      {step.title || step.url}
-                                    </span>
-                                  ) : (
-                                    <span className="text-slate-400">
-                                      Visited {step.path || "/"}{" "}
-                                      {step.referrer
-                                        ? `(${step.referrer})`
-                                        : "(Direct)"}
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="px-4 py-2 text-right">
-                                  <div className="inline-flex items-center justify-end gap-1">
-                                    {step.url && (
-                                      <button
-                                        type="button"
-                                        disabled={Boolean(downloadingKey)}
-                                        onClick={() =>
-                                          handleDirectDownload({
-                                            id: step.id,
-                                            url: step.url!,
-                                            title: step.title,
-                                            mode: step.mode || "video",
-                                            formatSelector: step.formatSelector,
-                                            ext: step.ext,
-                                            audioQualityArg:
-                                              step.audioQualityArg,
-                                            qualityLabel: step.qualityLabel,
-                                          })
-                                        }
-                                        title="Download this media"
-                                        className="rounded border border-indigo-500/30 bg-indigo-500/10 p-1 text-indigo-300 hover:bg-indigo-500/20 hover:text-white"
-                                      >
-                                        {stepDlBusy ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <Download className="h-3 w-3" />
-                                        )}
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteEvent(step.id)}
-                                      title="Delete single event"
-                                      className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
-                                    >
-                                      <Trash2 className="h-3 w-3" />
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
+                                {step.status === "error" ? (
+                                  <span className="font-mono text-rose-300">
+                                    {step.errorDetails?.rawError ||
+                                      step.errorMessage ||
+                                      "Action failed"}
+                                  </span>
+                                ) : step.url ? (
+                                  <span className="truncate text-slate-300">
+                                    {step.title || step.url}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">
+                                    Visited {step.path || "/"}{" "}
+                                    {step.referrer
+                                      ? `(${step.referrer})`
+                                      : "(Direct)"}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
                       </React.Fragment>
                     );
                   })}
@@ -1122,7 +921,7 @@ export default function AdminActivityPage() {
                     <th className="w-[180px] px-3 py-3">Action &amp; Status</th>
                     <th className="w-[235px] px-3 py-3">Visitor &amp; IP</th>
                     <th className="px-3 py-3">Target / Details</th>
-                    <th className="w-[144px] px-4 py-3 text-right">Actions</th>
+                    <th className="w-[138px] px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">
@@ -1131,8 +930,6 @@ export default function AdminActivityPage() {
                       ? PLATFORMS[ev.platformId] || PLATFORMS.universal
                       : null;
                     const isErr = ev.status === "error";
-                    const dlVideoBusy = downloadingKey === `${ev.id}:video`;
-                    const dlAudioBusy = downloadingKey === `${ev.id}:audio`;
 
                     return (
                       <tr
@@ -1228,63 +1025,26 @@ export default function AdminActivityPage() {
                         </td>
 
                         <td className="px-4 py-3 text-right align-top">
-                          <div className="inline-flex items-center justify-end gap-1">
+                          <div className="inline-flex items-center justify-end gap-1.5">
                             {ev.url && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={Boolean(downloadingKey)}
-                                  onClick={() =>
-                                    handleDirectDownload(
-                                      {
-                                        id: ev.id,
-                                        url: ev.url!,
-                                        title: ev.title,
-                                        mode: ev.mode || "video",
-                                        formatSelector: ev.formatSelector,
-                                        ext: ev.ext,
-                                        audioQualityArg: ev.audioQualityArg,
-                                        qualityLabel: ev.qualityLabel,
-                                      },
-                                      "video"
-                                    )
-                                  }
-                                  title="Download MP4"
-                                  className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/15 px-2 py-1 text-[11px] font-semibold text-indigo-200 transition hover:bg-indigo-500/25 hover:text-white disabled:opacity-50"
-                                >
-                                  {dlVideoBusy ? (
-                                    <Loader2 className="h-3 w-3 animate-spin" />
-                                  ) : (
-                                    <Download className="h-3 w-3" />
-                                  )}
-                                  MP4
-                                </button>
-
-                                <button
-                                  type="button"
-                                  disabled={Boolean(downloadingKey)}
-                                  onClick={() =>
-                                    handleDirectDownload(
-                                      {
-                                        id: ev.id,
-                                        url: ev.url!,
-                                        title: ev.title,
-                                        mode: "audio",
-                                        ext: "mp3",
-                                      },
-                                      "audio"
-                                    )
-                                  }
-                                  title="Download MP3"
-                                  className="rounded-md border border-white/[0.08] bg-white/[0.03] p-1.5 text-slate-300 transition hover:border-white/20 hover:text-white disabled:opacity-50"
-                                >
-                                  {dlAudioBusy ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                  ) : (
-                                    <Headphones className="h-3.5 w-3.5" />
-                                  )}
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDrawerTarget({
+                                    url: ev.url!,
+                                    title: ev.title,
+                                    uploader: ev.uploader,
+                                    thumbnail: ev.thumbnail,
+                                    platformId: ev.platformId,
+                                    preferredMode: ev.mode,
+                                  })
+                                }
+                                title="Open Download Menu"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/25 hover:text-white"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>Download</span>
+                              </button>
                             )}
 
                             <button
@@ -1321,15 +1081,12 @@ export default function AdminActivityPage() {
                     <th className="w-[155px] px-3 py-3">Format &amp; Size</th>
                     <th className="w-[235px] px-3 py-3">Visitor &amp; IP</th>
                     <th className="w-[130px] px-3 py-3">Saved</th>
-                    <th className="w-[150px] px-4 py-3 text-right">Actions</th>
+                    <th className="w-[138px] px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">
                   {data?.downloads.map((dl: CleanDownloadItem) => {
                     const p = PLATFORMS[dl.platformId] || PLATFORMS.universal;
-                    const primaryBusy =
-                      downloadingKey === `${dl.id}:${dl.mode}`;
-                    const mp3Busy = downloadingKey === `${dl.id}:audio`;
 
                     return (
                       <tr
@@ -1421,38 +1178,25 @@ export default function AdminActivityPage() {
                         </td>
 
                         <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center justify-end gap-1">
+                          <div className="inline-flex items-center justify-end gap-1.5">
                             <button
                               type="button"
-                              disabled={Boolean(downloadingKey)}
-                              onClick={() => handleDirectDownload(dl)}
-                              className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                              onClick={() =>
+                                setDrawerTarget({
+                                  url: dl.url,
+                                  title: dl.title,
+                                  uploader: dl.uploader,
+                                  thumbnail: dl.thumbnail,
+                                  platformId: dl.platformId,
+                                  preferredMode: dl.mode,
+                                })
+                              }
+                              title="Open Download Menu"
+                              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/25 hover:text-white"
                             >
-                              {primaryBusy ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Download className="h-3 w-3" />
-                              )}
-                              {dl.ext.toUpperCase()}
+                              <Download className="h-3 w-3" />
+                              <span>Download</span>
                             </button>
-
-                            {dl.mode === "video" && (
-                              <button
-                                type="button"
-                                disabled={Boolean(downloadingKey)}
-                                onClick={() =>
-                                  handleDirectDownload(dl, "audio")
-                                }
-                                title="Download Audio MP3"
-                                className="rounded-md border border-white/10 bg-white/[0.03] p-1.5 text-slate-300 transition hover:border-white/20 hover:text-white disabled:opacity-50"
-                              >
-                                {mp3Busy ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <Headphones className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                            )}
 
                             <button
                               type="button"
@@ -1491,6 +1235,12 @@ export default function AdminActivityPage() {
           }
         />
       )}
+
+      {/* Right Slide-Over Download Drawer (Mirrors Root Download Menu) */}
+      <AdminDownloadDrawer
+        target={drawerTarget}
+        onClose={() => setDrawerTarget(null)}
+      />
     </div>
   );
 }
