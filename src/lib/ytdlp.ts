@@ -748,7 +748,8 @@ function pickBestThumbnail(info: RawYtDlpInfo): string | null {
 function buildVideoFormats(
   rawFormats: RawYtDlpFormat[],
   duration: number | null,
-  hasFfmpeg: boolean
+  hasFfmpeg: boolean,
+  isYouTube = false
 ): { videoFormats: VideoFormatOption[]; previewStreamUrl: string | null; maxHeight: number | null } {
   const validVideoFormats = rawFormats.filter((f) => {
     if (f.ext === "mhtml") return false;
@@ -771,18 +772,20 @@ function buildVideoFormats(
       ? Math.round((128 * 1000 * duration) / 8)
       : 0;
 
-  // Find a progressive MP4 stream for in-browser preview if available
-  const progressiveStreams = validVideoFormats.filter(
-    (f) =>
-      f.url &&
-      f.url.startsWith("http") &&
-      f.vcodec !== "none" &&
-      f.acodec &&
-      f.acodec !== "none" &&
-      (f.ext === "mp4" || f.ext === "webm") &&
-      !f.protocol?.includes("m3u8") &&
-      !f.protocol?.includes("dash")
-  );
+  // Find a progressive MP4 stream for in-browser preview if available (skip YouTube IP-bound/PO-token URLs)
+  const progressiveStreams = isYouTube
+    ? []
+    : validVideoFormats.filter(
+        (f) =>
+          f.url &&
+          f.url.startsWith("http") &&
+          f.vcodec !== "none" &&
+          f.acodec &&
+          f.acodec !== "none" &&
+          (f.ext === "mp4" || f.ext === "webm") &&
+          !f.protocol?.includes("m3u8") &&
+          !f.protocol?.includes("dash")
+      );
   progressiveStreams.sort((a, b) => (b.height || 0) - (a.height || 0));
   const previewStreamUrl =
     progressiveStreams.length > 0 ? progressiveStreams[0].url || null : null;
@@ -820,8 +823,15 @@ function buildVideoFormats(
 
   for (const tier of sortedTiers) {
     const candidates = byTier.get(tier)!;
-    // Sort candidates: prefer progressive if ffmpeg is missing, otherwise prefer mp4/avc1 + high tbr/fps
+    const tierHasM3u8 = candidates.some((c) => c.protocol?.includes("m3u8"));
+
+    // Sort candidates: on YouTube prefer m3u8 (avoids GVS PO-Token 403 on DASH), otherwise prefer mp4/avc1 + high tbr/fps
     candidates.sort((a, b) => {
+      if (isYouTube) {
+        const aM3u8 = a.protocol?.includes("m3u8") ? 1 : 0;
+        const bM3u8 = b.protocol?.includes("m3u8") ? 1 : 0;
+        if (aM3u8 !== bM3u8) return bM3u8 - aM3u8;
+      }
       const aHasAudio = a.acodec && a.acodec !== "none" ? 1 : 0;
       const bHasAudio = b.acodec && b.acodec !== "none" ? 1 : 0;
       if (!hasFfmpeg && aHasAudio !== bHasAudio) {
@@ -852,11 +862,19 @@ function buildVideoFormats(
     const actualWidth =
       chosen.width || Math.round((actualHeight * 16) / 9);
 
-    // Build yt-dlp selector that handles both horizontal (height<=tier) and vertical Shorts/Reels/TikTok (width<=tier)
-    const maxDim = Math.max(actualHeight, actualWidth, tier);
-    const selector = hasFfmpeg
-      ? `bestvideo[height<=${maxDim}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${maxDim}]+bestaudio/best[height<=${maxDim}]/best`
-      : `best[height<=${maxDim}][ext=mp4]/best[height<=${maxDim}]/best`;
+    // Exact height cap: e.g. 720 for 1280x720 horizontal, or 1280 for 720x1280 vertical Shorts/Reels/TikTok
+    const targetHeight = Math.max(actualHeight, tier);
+
+    let selector: string;
+    if (isYouTube && tierHasM3u8) {
+      selector = hasFfmpeg
+        ? `bestvideo[height<=${targetHeight}][protocol^=m3u8]+bestaudio[protocol^=m3u8]/best[height<=${targetHeight}][protocol^=m3u8]/bestvideo[height<=${targetHeight}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${targetHeight}]+bestaudio/best[height<=${targetHeight}]/best`
+        : `best[height<=${targetHeight}][protocol^=m3u8]/best[height<=${targetHeight}][ext=mp4]/best[height<=${targetHeight}]/best`;
+    } else {
+      selector = hasFfmpeg
+        ? `bestvideo[height<=${targetHeight}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${targetHeight}]+bestaudio/best[height<=${targetHeight}]/best`
+        : `best[height<=${targetHeight}][ext=mp4]/best[height<=${targetHeight}]/best`;
+    }
 
     videoOptions.push({
       id: `video-${tier}p`,
@@ -873,7 +891,7 @@ function buildVideoFormats(
       filesize: totalSize,
       tbr: chosen.tbr ? Math.round(chosen.tbr) : null,
       formatSelector: selector,
-      directUrl: isProgressive ? chosen.url : undefined,
+      directUrl: !isYouTube && isProgressive ? chosen.url : undefined,
     });
   }
 
@@ -898,10 +916,14 @@ function buildVideoFormats(
       needsMerge: false,
       filesize: fallbackSize,
       tbr: null,
-      formatSelector: hasFfmpeg
+      formatSelector: isYouTube
+        ? hasFfmpeg
+          ? "bestvideo[protocol^=m3u8]+bestaudio[protocol^=m3u8]/best[protocol^=m3u8]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
+          : "best[protocol^=m3u8]/best[ext=mp4]/best"
+        : hasFfmpeg
         ? "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
         : "best[ext=mp4]/best",
-      directUrl: fallbackBest?.url,
+      directUrl: !isYouTube ? fallbackBest?.url : undefined,
     });
   }
 
@@ -910,7 +932,8 @@ function buildVideoFormats(
 
 function buildAudioFormats(
   rawFormats: RawYtDlpFormat[],
-  duration: number | null
+  duration: number | null,
+  isYouTube = false
 ): AudioFormatOption[] {
   const calcSizeForKbps = (kbps: number): number | null => {
     if (!duration || duration <= 0) return null;
@@ -925,6 +948,16 @@ function buildAudioFormats(
     ? estimateStreamBytes(nativeM4a, duration)
     : calcSizeForKbps(160);
 
+  const hasM3u8 = rawFormats.some((f) => f.protocol?.includes("m3u8"));
+  const defaultAudioSelector =
+    isYouTube && hasM3u8
+      ? "bestaudio[protocol^=m3u8]/best[height<=360][protocol^=m3u8]/best[protocol^=m3u8]/bestaudio/best"
+      : "bestaudio/best";
+  const m4aAudioSelector =
+    isYouTube && hasM3u8
+      ? "bestaudio[ext=m4a][protocol^=m3u8]/bestaudio[protocol^=m3u8]/best[height<=360][protocol^=m3u8]/best[protocol^=m3u8]/bestaudio[ext=m4a]/bestaudio/best"
+      : "bestaudio[ext=m4a]/bestaudio/best";
+
   return [
     {
       id: "audio-mp3-320",
@@ -936,7 +969,7 @@ function buildAudioFormats(
       filesize: calcSizeForKbps(320),
       isConverted: true,
       audioQualityArg: "0",
-      formatSelector: "bestaudio/best",
+      formatSelector: defaultAudioSelector,
     },
     {
       id: "audio-mp3-192",
@@ -948,7 +981,7 @@ function buildAudioFormats(
       filesize: calcSizeForKbps(192),
       isConverted: true,
       audioQualityArg: "192K",
-      formatSelector: "bestaudio/best",
+      formatSelector: defaultAudioSelector,
     },
     {
       id: "audio-mp3-128",
@@ -960,7 +993,7 @@ function buildAudioFormats(
       filesize: calcSizeForKbps(128),
       isConverted: true,
       audioQualityArg: "128K",
-      formatSelector: "bestaudio/best",
+      formatSelector: defaultAudioSelector,
     },
     {
       id: "audio-m4a-best",
@@ -972,7 +1005,7 @@ function buildAudioFormats(
       filesize: nativeM4aSize,
       isConverted: true,
       audioQualityArg: "0",
-      formatSelector: "bestaudio[ext=m4a]/bestaudio/best",
+      formatSelector: m4aAudioSelector,
     },
     {
       id: "audio-wav-lossless",
@@ -984,7 +1017,7 @@ function buildAudioFormats(
       filesize: calcSizeForKbps(1411),
       isConverted: true,
       audioQualityArg: "0",
-      formatSelector: "bestaudio/best",
+      formatSelector: defaultAudioSelector,
     },
     {
       id: "audio-opus-best",
@@ -996,7 +1029,7 @@ function buildAudioFormats(
       filesize: calcSizeForKbps(160),
       isConverted: true,
       audioQualityArg: "0",
-      formatSelector: "bestaudio/best",
+      formatSelector: defaultAudioSelector,
     },
   ];
 }
@@ -1142,12 +1175,16 @@ async function runExtractionCore(
 
   const duration = typeof parsed.duration === "number" ? parsed.duration : null;
   const platform = detectPlatform(parsed.webpage_url || url);
+  const isYouTube =
+    platform.id === "youtube" ||
+    /youtube/i.test(parsed.extractor_key || parsed.extractor || "");
   const { videoFormats, previewStreamUrl, maxHeight } = buildVideoFormats(
     rawFormats,
     duration,
-    Boolean(ffmpegPath)
+    Boolean(ffmpegPath),
+    isYouTube
   );
-  const audioFormats = buildAudioFormats(rawFormats, duration);
+  const audioFormats = buildAudioFormats(rawFormats, duration, isYouTube);
 
   return {
     stderr: capturedStderr,
@@ -1269,55 +1306,64 @@ export async function downloadMediaToTempFile(
 
   try {
     const outputTemplate = path.join(tempDir, "media.%(ext)s");
-    const args: string[] = [
-      "--no-playlist",
-      "--no-warnings",
-      "--no-check-certificates",
-      "--geo-bypass",
-      "--no-part",
-      ...auth.args,
-    ];
+    const isYouTube = detectPlatform(params.url).id === "youtube";
 
-    if (ffmpegPath) {
-      args.push("--ffmpeg-location", ffmpegPath);
-    }
-
-    if (params.mode === "audio") {
-      const targetExt = params.ext || "mp3";
-      const qualityArg = params.audioQualityArg || "0";
-      args.push("-f", params.formatSelector || "bestaudio/best");
+    const buildDownloadArgs = (selectorOverride?: string): string[] => {
+      const a: string[] = [
+        "--no-playlist",
+        "--no-warnings",
+        "--no-check-certificates",
+        "--geo-bypass",
+        "--no-part",
+        "--concurrent-fragments",
+        "4",
+        ...auth.args,
+      ];
 
       if (ffmpegPath) {
-        args.push(
-          "-x",
-          "--audio-format",
-          targetExt,
-          "--audio-quality",
-          qualityArg
-        );
+        a.push("--ffmpeg-location", ffmpegPath);
       }
-    } else {
-      const targetExt = params.ext || "mp4";
-      const selector =
-        params.formatSelector ||
-        (ffmpegPath
+
+      if (params.mode === "audio") {
+        const targetExt = params.ext || "mp3";
+        const qualityArg = params.audioQualityArg || "0";
+        const defaultAudioSel = isYouTube
+          ? "bestaudio[protocol^=m3u8]/best[height<=360][protocol^=m3u8]/best[protocol^=m3u8]/bestaudio/best"
+          : "bestaudio/best";
+        a.push("-f", selectorOverride || params.formatSelector || defaultAudioSel);
+
+        if (ffmpegPath) {
+          a.push(
+            "-x",
+            "--audio-format",
+            targetExt,
+            "--audio-quality",
+            qualityArg
+          );
+        }
+      } else {
+        const targetExt = params.ext || "mp4";
+        const defaultVideoSel = isYouTube
+          ? ffmpegPath
+            ? "bestvideo[protocol^=m3u8]+bestaudio[protocol^=m3u8]/best[protocol^=m3u8]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
+            : "best[protocol^=m3u8]/best[ext=mp4]/best"
+          : ffmpegPath
           ? "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
-          : "best[ext=mp4]/best");
+          : "best[ext=mp4]/best";
 
-      args.push("-f", selector);
-      if (ffmpegPath) {
-        args.push("--merge-output-format", targetExt);
+        a.push("-f", selectorOverride || params.formatSelector || defaultVideoSel);
+        if (ffmpegPath) {
+          a.push("--merge-output-format", targetExt);
+        }
       }
-    }
 
-    args.push("-o", outputTemplate, "--", params.url);
+      a.push("-o", outputTemplate, "--", params.url);
+      return a;
+    };
 
-    let dlSucceeded = false;
-    let dlStderr = "";
-
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const proc = spawn(ytDlpBin, args, {
+    const runYtDlpDownload = (dlArgs: string[]) =>
+      new Promise<{ stderr: string }>((resolve, reject) => {
+        const proc = spawn(ytDlpBin, dlArgs, {
           windowsHide: true,
           stdio: ["ignore", "pipe", "pipe"],
         });
@@ -1325,8 +1371,11 @@ export async function downloadMediaToTempFile(
         let stderr = "";
         const timeout = setTimeout(() => {
           proc.kill();
-          dlStderr = stderr;
-          reject(new Error("Download timed out after 5 minutes."));
+          const tErr = new Error("Download timed out after 5 minutes.") as Error & {
+            stderr?: string;
+          };
+          tErr.stderr = stderr;
+          reject(tErr);
         }, 5 * 60 * 1000);
 
         proc.stderr.on("data", (chunk) => {
@@ -1335,16 +1384,17 @@ export async function downloadMediaToTempFile(
 
         proc.on("error", (err) => {
           clearTimeout(timeout);
-          dlStderr = stderr;
-          reject(new Error(`Failed to start yt-dlp download: ${err.message}`));
+          const sErr = new Error(
+            `Failed to start yt-dlp download: ${err.message}`
+          ) as Error & { stderr?: string };
+          sErr.stderr = stderr;
+          reject(sErr);
         });
 
         proc.on("close", (code) => {
           clearTimeout(timeout);
-          dlStderr = stderr;
           if (code === 0) {
-            dlSucceeded = true;
-            resolve();
+            resolve({ stderr });
           } else {
             const cleanErr =
               stderr
@@ -1353,10 +1403,74 @@ export async function downloadMediaToTempFile(
                 ?.replace(/^ERROR:\s*(\[[^\]]+\]\s*[^:]+:\s*)?/, "") ||
               stderr.trim() ||
               `Download failed with exit code ${code}`;
-            reject(new Error(formatUserFacingYtDlpError(cleanErr)));
+            const cErr = new Error(cleanErr) as Error & { stderr?: string };
+            cErr.stderr = stderr;
+            reject(cErr);
           }
         });
       });
+
+    let dlSucceeded = false;
+    let dlStderr = "";
+
+    try {
+      try {
+        const res = await runYtDlpDownload(buildDownloadArgs());
+        dlSucceeded = true;
+        dlStderr = res.stderr;
+      } catch (firstErr: unknown) {
+        const rawMsg =
+          firstErr instanceof Error ? firstErr.message : String(firstErr);
+        dlStderr =
+          firstErr &&
+          typeof firstErr === "object" &&
+          "stderr" in firstErr &&
+          typeof firstErr.stderr === "string"
+            ? firstErr.stderr
+            : rawMsg;
+
+        const selectorAlreadyHlsFirst = Boolean(
+          params.formatSelector?.trim().startsWith("bestvideo[") &&
+            params.formatSelector?.split("/")[0]?.includes("m3u8")
+        ) || Boolean(params.formatSelector?.trim().startsWith("bestaudio[protocol^=m3u8]"));
+
+        // Automatic HLS m3u8 retry if YouTube rejected DASH stream with 403 Forbidden (e.g. GVS PO-Token on 4K or old history entry)
+        if (
+          isYouTube &&
+          !selectorAlreadyHlsFirst &&
+          /403|unable to download video data/i.test(rawMsg)
+        ) {
+          const leftover = await fs.promises.readdir(tempDir).catch(() => []);
+          await Promise.all(
+            leftover.map((f) =>
+              fs.promises.rm(path.join(tempDir, f), { force: true }).catch(() => {})
+            )
+          );
+
+          const heightMatch = params.formatSelector?.match(/height<=(\d+)/);
+          const heightCap = heightMatch ? Number(heightMatch[1]) : null;
+          const fallbackSelector =
+            params.mode === "audio"
+              ? "bestaudio[protocol^=m3u8]/best[height<=360][protocol^=m3u8]/best[protocol^=m3u8]"
+              : heightCap
+              ? `bestvideo[height<=${heightCap}][protocol^=m3u8]+bestaudio[protocol^=m3u8]/best[height<=${heightCap}][protocol^=m3u8]/best[protocol^=m3u8]`
+              : "bestvideo[protocol^=m3u8]+bestaudio[protocol^=m3u8]/best[protocol^=m3u8]";
+
+          try {
+            const retryRes = await runYtDlpDownload(
+              buildDownloadArgs(fallbackSelector)
+            );
+            dlSucceeded = true;
+            dlStderr = retryRes.stderr;
+          } catch (retryErr: unknown) {
+            const retryMsg =
+              retryErr instanceof Error ? retryErr.message : rawMsg;
+            throw new Error(formatUserFacingYtDlpError(retryMsg));
+          }
+        } else {
+          throw new Error(formatUserFacingYtDlpError(rawMsg));
+        }
+      }
     } finally {
       await auth.finish({ succeeded: dlSucceeded, stderr: dlStderr });
     }
